@@ -1,0 +1,91 @@
+import * as THREE from 'three';
+
+// Coat definitions: base/stripe/belly colours + eye colour
+export const COATS = {
+  white:  { base: [0.92, 0.91, 0.88], stripe: [0.8, 0.78, 0.74], belly: [1, 0.98, 0.96], stripeAmt: 0.0,  eyes: 0x4aa8ff, label: 'White' },
+  black:  { base: [0.045, 0.045, 0.055], stripe: [0.02, 0.02, 0.025], belly: [0.09, 0.09, 0.1], stripeAmt: 0.25, eyes: 0xd8d020, label: 'Black' },
+  brown:  { base: [0.36, 0.22, 0.12], stripe: [0.13, 0.075, 0.04], belly: [0.62, 0.46, 0.3], stripeAmt: 1.0,  eyes: 0x6bbf3a, label: 'Brown tabby' },
+  orange: { base: [0.9, 0.46, 0.14], stripe: [0.68, 0.27, 0.06], belly: [0.99, 0.8, 0.55], stripeAmt: 1.0,  eyes: 0xe0a21c, label: 'Orange tabby' },
+  yellow: { base: [0.94, 0.8, 0.46], stripe: [0.82, 0.62, 0.3], belly: [1, 0.93, 0.74], stripeAmt: 0.55, eyes: 0x4cc46a, label: 'Golden' },
+};
+
+export const SHELLS = 10;
+const FUR_LEN = 0.0062;
+
+const cache = new Map();
+
+function applyFurShader(mat, uniforms) {
+  mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, uniforms);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', `#include <common>
+        uniform float uShell; uniform float uLen;
+        varying vec3 vFPos; varying vec3 vFNorm;`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+        vFPos = position; vFNorm = normal;
+        transformed += normal * uShell * uLen;`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>
+        uniform float uShell; uniform vec3 uBase; uniform vec3 uStripe; uniform vec3 uBelly;
+        uniform float uStripeAmt; uniform float uDens; uniform float uFlat; uniform float uGray;
+        varying vec3 vFPos; varying vec3 vFNorm;
+        float h31(vec3 p){ p = fract(p*0.3183099+.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
+        float vn(vec3 x){
+          vec3 i = floor(x); vec3 f = fract(x); f = f*f*(3.0-2.0*f);
+          return mix(mix(mix(h31(i+vec3(0,0,0)),h31(i+vec3(1,0,0)),f.x), mix(h31(i+vec3(0,1,0)),h31(i+vec3(1,1,0)),f.x),f.y),
+                     mix(mix(h31(i+vec3(0,0,1)),h31(i+vec3(1,0,1)),f.x), mix(h31(i+vec3(0,1,1)),h31(i+vec3(1,1,1)),f.x),f.y),f.z);
+        }`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          vec3 p = vFPos;
+          vec3 cell = floor(p * uDens);
+          float hh = h31(cell);
+          if (uShell > 0.001) {
+            float lenv = 0.45 + 0.55 * hh;
+            if (uShell > lenv) discard;
+            vec3 fr = fract(p * uDens) - 0.5;
+            if (length(fr) * 2.0 > 1.25 - uShell * 0.55) discard;
+          }
+          float n = vn(p * 55.0);
+          float c = p.z + p.y * 0.7;
+          float s = sin(c * 95.0 + n * 3.2 + vn(p*18.0) * 4.0);
+          float stripe = smoothstep(0.35, 0.65, s * 0.5 + 0.5) * uStripeAmt;
+          float spine = smoothstep(0.55, 0.9, vFNorm.y) * smoothstep(0.012, 0.0, abs(p.x)) * 0.0;
+          stripe = clamp(stripe * smoothstep(-0.55, 0.15, vFNorm.y), 0.0, 1.0);
+          vec3 col = mix(uBase, uStripe, stripe);
+          col = mix(col, uBelly, smoothstep(0.05, -0.6, vFNorm.y));
+          if (uGray > 0.0) {
+            float sp = smoothstep(0.35, 0.7, vn(p * 38.0) + uGray * 0.35);
+            float face = smoothstep(0.02, 0.1, p.z) ;
+            col = mix(col, vec3(0.78, 0.77, 0.75), clamp(uGray * sp * (0.45 + 0.4 * (1.0 - smoothstep(-0.2, 0.4, vFNorm.y))), 0.0, 0.85));
+          }
+          col *= mix(0.88 + 0.24 * hh, 1.0, uFlat);
+          col *= mix(0.62, 1.12, uShell);
+          diffuseColor.rgb = pow(col, vec3(2.2));
+        }`);
+  };
+  mat.customProgramCacheKey = () => 'fur-shell';
+}
+
+export function furMaterial(coatName, shell, gray = 0) {
+  const flat = shell === 'flat';
+  if (flat) shell = 0;
+  const key = coatName + ':' + shell + (flat ? 'f' : '') + ':g' + gray;
+  if (cache.has(key)) return cache.get(key);
+  const c = COATS[coatName];
+  const uniforms = {
+    uShell: { value: shell / SHELLS },
+    uLen: { value: FUR_LEN },
+    uBase: { value: new THREE.Vector3(...c.base) },
+    uStripe: { value: new THREE.Vector3(...c.stripe) },
+    uBelly: { value: new THREE.Vector3(...c.belly) },
+    uStripeAmt: { value: c.stripeAmt },
+    uDens: { value: 520 },
+    uFlat: { value: flat ? 1 : 0 },
+    uGray: { value: gray },
+  };
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 });
+  applyFurShader(m, uniforms);
+  cache.set(key, m);
+  return m;
+}

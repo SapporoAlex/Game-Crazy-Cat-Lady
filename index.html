@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Cat Owner 3D</title>
+<link rel="stylesheet" href="./src/style.css">
+</head>
+<body>
+<canvas id="c"></canvas>
+
+<div id="hud" class="hidden">
+  <div class="chip" id="clock">Day 1 · 08:00</div>
+  <div class="chip" id="catcount">🐱 0</div>
+  <div class="chip" id="food">🥣 Bowl 0/5 · Bag 0</div>
+  <div class="chip" id="water">💧 100%</div>
+  <div class="chip small" id="hint">M map · Esc pause</div>
+</div>
+<div id="alerts" class="hidden"></div>
+<div id="crosshair" class="hidden"></div>
+<div id="prompt" class="hidden"></div>
+<div id="toasts"></div>
+<div id="toolbar" class="hidden"></div>
+
+<div id="card" class="panel hidden">
+  <div class="card-head"><span id="card-emoji">🐱</span>
+    <input id="card-name" maxlength="16" spellcheck="false"><button id="card-save" title="Save name">Rename</button></div>
+  <div id="card-sub"></div>
+  <div id="card-bars"></div>
+  <div id="card-status"></div>
+  <div class="card-actions"><button id="card-close">Close</button><button id="card-bury" class="hidden">Lay to rest 🪦</button></div>
+</div>
+
+<div id="menu" class="overlay">
+  <div class="panel big">
+    <h1>🐾 Cat Owner 3D</h1>
+    <p class="tag">Walk around your home and look after your cats.</p>
+    <div id="menu-main">
+      <button id="btn-play" class="primary">Play</button>
+      <button id="btn-how">How to play</button>
+    </div>
+    <div id="how" class="hidden">
+      <ul>
+        <li><b>WASD</b> move · <b>Shift</b> run · <b>Mouse</b> look · <b>1–5</b> or wheel: pick a tool</li>
+        <li><b>1 Hand</b> hold click to pat — cats purr and love you</li>
+        <li><b>2 Kibble</b> click the food bowl to fill it, or hand-feed a hungry cat</li>
+        <li><b>3 Medicine</b> click a sick 🤒 cat to cure them</li>
+        <li><b>4 Spray bottle</b> hold click on fighting 💢 cats to break it up</li>
+        <li><b>5 Matchmaker</b> click a boy and a girl cat to make them a couple 💞</li>
+        <li><b>E</b> on a cat: name card · on the carrier: adopt · on a 🪦: lay to rest</li>
+        <li><b>M</b> toggles a top-down map where you can click any cat</li>
+        <li>Kittens grow up, get grey whiskers and eventually grow old. Look after them all!</li>
+      </ul>
+      <button id="btn-back">Back</button>
+    </div>
+    <p class="tiny">Models built in Blender · rendered with Three.js</p>
+  </div>
+</div>
+
+<div id="pause" class="overlay hidden">
+  <div class="panel big"><h2>Paused</h2>
+    <button id="btn-resume" class="primary">Resume</button>
+    <button id="btn-quit">Quit &amp; see stats</button>
+    <button id="btn-sound">Sound: on</button>
+  </div>
+</div>
+
+<div id="gameover" class="overlay hidden">
+  <div class="panel big"><h2>Your cat story</h2>
+    <div id="stats"></div>
+    <button id="btn-again" class="primary">Menu</button>
+  </div>
+</div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

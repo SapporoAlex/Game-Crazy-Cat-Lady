@@ -1,0 +1,41 @@
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden;background:#9ec8e8;font-family:"Trebuchet MS","Hiragino Maru Gothic ProN",system-ui,sans-serif;color:#3b2a4a;user-select:none}
+canvas#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hidden{display:none!important}
+#hud{position:fixed;top:12px;left:12px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none;max-width:70vw}
+.chip{background:rgba(255,255,255,.88);border-radius:999px;padding:6px 14px;font-weight:700;font-size:15px;box-shadow:0 2px 8px rgba(60,30,90,.2)}
+.chip.small{font-weight:500;font-size:12px;opacity:.8}
+#alerts{position:fixed;top:12px;right:12px;display:flex;flex-direction:column;gap:6px;align-items:flex-end;max-width:300px}
+.alert{background:rgba(255,255,255,.9);border-radius:12px;padding:5px 10px;font-size:13px;font-weight:700;box-shadow:0 2px 8px rgba(60,30,90,.2);cursor:pointer;pointer-events:auto}
+.alert.bad{background:#ffe0e0}.alert.warn{background:#fff1cc}
+#crosshair{position:fixed;left:50%;top:50%;width:10px;height:10px;margin:-5px;border-radius:50%;background:rgba(255,255,255,.85);box-shadow:0 0 0 2px rgba(60,30,90,.5);pointer-events:none}
+#crosshair.on{background:#ff7aa8;transform:scale(1.5)}
+#prompt{position:fixed;left:50%;top:56%;transform:translateX(-50%);background:rgba(40,20,60,.72);color:#fff;border-radius:12px;padding:6px 14px;font-size:15px;pointer-events:none;text-align:center;white-space:nowrap}
+#toasts{position:fixed;left:14px;bottom:96px;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.toast{background:rgba(255,255,255,.92);padding:7px 14px;border-radius:12px;font-weight:700;font-size:14px;box-shadow:0 2px 8px rgba(60,30,90,.25);animation:in .25s ease-out;transition:opacity .5s}
+.toast.good{border-left:6px solid #5cc16e}.toast.bad{border-left:6px solid #e5576b}.toast.warn{border-left:6px solid #f0a73a}
+@keyframes in{from{transform:translateX(-20px);opacity:0}}
+#toolbar{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);display:flex;gap:8px}
+.slot{width:76px;height:76px;border-radius:16px;background:rgba(255,255,255,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:30px;box-shadow:0 3px 10px rgba(60,30,90,.25);cursor:pointer;position:relative;border:3px solid transparent}
+.slot span{font-size:11px;font-weight:700;margin-top:2px}
+.slot i{position:absolute;top:3px;left:7px;font-size:11px;font-style:normal;opacity:.6}
+.slot.sel{border-color:#ff7aa8;background:#fff;transform:translateY(-6px)}
+.overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:linear-gradient(180deg,rgba(170,215,255,.65),rgba(255,220,235,.75));z-index:10}
+.panel{background:rgba(255,255,255,.94);border-radius:22px;padding:22px 26px;box-shadow:0 10px 40px rgba(60,30,90,.3)}
+.panel.big{text-align:center;max-width:560px}
+.panel h1{margin:0 0 4px;font-size:42px}.panel h2{margin:0 0 12px}
+.tag{margin:0 0 18px;opacity:.75}.tiny{font-size:12px;opacity:.55;margin:16px 0 0}
+button{font:inherit;font-weight:700;background:#fff;border:2px solid #cdb6e6;color:#3b2a4a;border-radius:12px;padding:9px 18px;margin:4px;cursor:pointer}
+button:hover{background:#f6ecff}button.primary{background:#ff7aa8;border-color:#ff7aa8;color:#fff}button.primary:hover{background:#ff5f95}
+#how ul{text-align:left;line-height:1.55;font-size:14px;padding-left:20px}
+#card{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:340px;z-index:8}
+.card-head{display:flex;align-items:center;gap:8px;font-size:30px}
+#card-name{flex:1;min-width:0;font:inherit;font-size:20px;font-weight:700;border:2px solid #cdb6e6;border-radius:10px;padding:5px 8px;color:#3b2a4a}
+#card-sub{margin:8px 0;font-size:13px;opacity:.8}
+.bar{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:13px;font-weight:700}
+.bar label{width:74px}.bar div{flex:1;height:10px;background:#eee;border-radius:6px;overflow:hidden}.bar b{display:block;height:100%;border-radius:6px}
+#card-status{margin:8px 0;font-size:13px;min-height:18px}
+.card-actions{display:flex;justify-content:flex-end}
+#stats{text-align:left;font-size:17px;line-height:1.8;margin:8px 0 14px}
+
+@media (max-width:620px){.slot{width:56px;height:62px;font-size:22px}.slot span{font-size:9px}#toolbar{gap:5px}#toasts{bottom:90px;max-width:80vw}.chip{font-size:12px;padding:4px 10px}#alerts{top:auto;bottom:160px;right:8px}}
