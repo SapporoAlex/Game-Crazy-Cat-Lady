@@ -5,6 +5,13 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Cat Owner 3D</title>
 <link rel="stylesheet" href="./src/style.css">
+<!-- Lets the unbundled source run as-is (e.g. GitHub Pages serving the branch). Vite ignores this and bundles its own copy. -->
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
+  "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+} }
+</script>
 </head>
 <body>
 <canvas id="c"></canvas>

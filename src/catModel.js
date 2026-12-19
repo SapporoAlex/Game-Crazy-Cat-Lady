@@ -3,7 +3,9 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { COATS, SHELLS, furMaterial } from './fur.js';
 
 let template = null;
-export async function loadCatTemplate(url = import.meta.env.BASE_URL + 'models/cat.glb') {
+// import.meta.env only exists under Vite; served raw, the model sits in ./public/
+const MODEL_URL = import.meta.env ? import.meta.env.BASE_URL + 'models/cat.glb' : './public/models/cat.glb';
+export async function loadCatTemplate(url = MODEL_URL) {
   if (template) return template;
   const gltf = await new GLTFLoader().loadAsync(url);
   template = gltf.scene;
