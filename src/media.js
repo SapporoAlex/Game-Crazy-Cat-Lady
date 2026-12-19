@@ -219,10 +219,8 @@ export class Laptop {
 // used if public/tv/channels.json can't be read
 const DEFAULT_CHANNELS = [
   { name: 'Wild Wonders', draw: 'nature', nature: true, file: 'nature.mp4', music: 'documentary', voice: 'male' },
-  { name: 'Fish Tank', draw: 'fish', file: '' },
   { name: 'World News', draw: 'news', file: 'news.mp4', music: 'news', voice: 'female' },
-  { name: 'Toon Time', draw: 'toon', file: '' },
-  { name: 'Snowblood', draw: 'toon', file: 'snowblood.mp4' },
+  { name: 'Snowblood', draw: 'title', file: 'snowblood.mp4' },
 ];
 
 export class TV {
@@ -301,7 +299,10 @@ export class TV {
       // louder up close, muffled by the walls from other rooms
       const d = Math.hypot(playerPos.x - this.def.x, playerPos.z - this.def.z);
       const v = Math.max(0, Math.min(1, 1.1 - d * 0.085)) * (near ? 1 : 0.35);
-      if (this.video) this.video.volume = v * 0.5;
+      if (this.video) {
+        if (this.video.muted && navigator.userActivation?.hasBeenActive) this.video.muted = false;   // autoplay had to start it muted
+        this.video.volume = v * 0.6;
+      }
       // (if audio wasn't ready when the channel came on, e.g. right after loading a save, start it now)
       if (!this.sound && (this.channel?.music || this.channel?.voice)) this.startSound();
       this.sound?.setVolume(v * 0.9);
@@ -315,7 +316,7 @@ export class TV {
     this.acc = 0;
     const g = this.g;
     if (this.staticT > 0) { drawStatic(g); this.tex.needsUpdate = true; return; }
-    const fn = DRAW[this.channel.draw] || DRAW.nature;
+    const fn = DRAW[this.channel.draw] || DRAW.title;
     fn(g, this.t, this);
     // channel badge
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(262, 8, 50, 18);
@@ -367,22 +368,6 @@ const DRAW = {
     g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(8, 152, 110, 20);
     g.fillStyle = '#fff'; g.font = 'bold 11px sans-serif'; g.fillText('🌿 WILD WONDERS', 14, 166);
   },
-  fish(g, t) {
-    const w = g.createLinearGradient(0, 0, 0, 180); w.addColorStop(0, '#3fa9e0'); w.addColorStop(1, '#0d4f86');
-    g.fillStyle = w; g.fillRect(0, 0, 320, 180);
-    g.fillStyle = '#e8d29a'; g.beginPath(); g.moveTo(0, 160); for (let x = 0; x <= 320; x += 16) g.lineTo(x, 156 + Math.sin(x * 0.07) * 4); g.lineTo(320, 180); g.lineTo(0, 180); g.fill();
-    g.strokeStyle = '#2f9b55'; g.lineWidth = 5; g.lineCap = 'round';
-    for (let i = 0; i < 6; i++) { const x = 20 + i * 56; g.beginPath(); g.moveTo(x, 162); for (let k = 1; k < 6; k++) g.lineTo(x + Math.sin(t * 1.4 + k * 0.8 + i) * 6, 162 - k * 16); g.stroke(); }
-    for (let i = 0; i < 6; i++) {
-      const dir = i % 2 ? 1 : -1, sp = 22 + i * 6, x = dir > 0 ? ((t * sp + i * 70) % 380) - 30 : 350 - ((t * sp + i * 70) % 380), y = 30 + i * 20 + Math.sin(t * 1.2 + i) * 6;
-      g.fillStyle = ['#ff8a3d', '#ffd23d', '#ff5fa2', '#7af0ff', '#ffffff', '#b38bff'][i];
-      g.beginPath(); g.ellipse(x, y, 14, 8, 0, 0, 7); g.fill();
-      g.beginPath(); g.moveTo(x - dir * 12, y); g.lineTo(x - dir * 22, y - 7 + Math.sin(t * 10 + i) * 2); g.lineTo(x - dir * 22, y + 7 + Math.sin(t * 10 + i) * 2); g.fill();
-      g.fillStyle = '#123'; g.beginPath(); g.arc(x + dir * 7, y - 2, 1.8, 0, 7); g.fill();
-    }
-    g.fillStyle = 'rgba(255,255,255,0.6)';
-    for (let i = 0; i < 12; i++) { const y = 170 - ((t * 30 + i * 37) % 180); g.beginPath(); g.arc(40 + (i * 53) % 260 + Math.sin(t * 2 + i) * 3, y, 2 + (i % 3), 0, 7); g.fill(); }
-  },
   news(g, t) {
     g.fillStyle = '#1d2b53'; g.fillRect(0, 0, 320, 180);
     g.fillStyle = '#2d4a8a'; for (let i = 0; i < 8; i++) g.fillRect(i * 44 - 10, 0, 26, 130);
@@ -404,22 +389,13 @@ const DRAW = {
     const w = g.measureText(txt).width;
     g.fillText(txt, 320 - ((t * 45) % (w + 320)), 172);
   },
-  toon(g, t) {
-    g.fillStyle = '#ffe38a'; g.fillRect(0, 0, 320, 180);
-    g.fillStyle = '#ffd04d'; for (let i = 0; i < 10; i++) { g.beginPath(); g.moveTo(160, 90); g.arc(160, 90, 300, i * 0.628 + t * 0.2, i * 0.628 + 0.314 + t * 0.2); g.fill(); }
-    g.fillStyle = '#7ad36b'; g.fillRect(0, 150, 320, 30);
-    const p = (t * 0.35) % 1, bx = 20 + p * 300, by = 140 - Math.abs(Math.sin(t * 5)) * 50;
-    g.fillStyle = '#e8456b'; g.beginPath(); g.arc(bx, by, 11, 0, 7); g.fill();
-    g.strokeStyle = '#b8224a'; g.lineWidth = 1.5; for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(bx, by, 11, k + t * 6, k + t * 6 + 1.6); g.stroke(); }
-    const cx = bx - 70, cy = 128 + Math.abs(Math.sin(t * 10)) * -6;
-    g.fillStyle = '#ff8a3d';
-    g.beginPath(); g.ellipse(cx, cy + 6, 24, 14, 0, 0, 7); g.fill();
-    g.beginPath(); g.arc(cx + 22, cy - 6, 13, 0, 7); g.fill();
-    g.beginPath(); g.moveTo(cx + 14, cy - 14); g.lineTo(cx + 16, cy - 28); g.lineTo(cx + 24, cy - 17); g.fill();
-    g.beginPath(); g.moveTo(cx + 26, cy - 17); g.lineTo(cx + 32, cy - 28); g.lineTo(cx + 34, cy - 12); g.fill();
-    g.strokeStyle = '#ff8a3d'; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.moveTo(cx - 22, cy + 2); g.quadraticCurveTo(cx - 40, cy - 20 + Math.sin(t * 8) * 6, cx - 30, cy - 30); g.stroke();
-    g.fillStyle = '#fff'; g.beginPath(); g.arc(cx + 26, cy - 8, 4, 0, 7); g.fill(); g.fillStyle = '#222'; g.beginPath(); g.arc(cx + 27.5, cy - 8, 2, 0, 7); g.fill();
-    g.fillStyle = '#fff'; g.font = 'bold 20px Comic Sans MS, cursive'; g.strokeStyle = '#e8456b'; g.lineWidth = 4;
-    g.strokeText('TOON TIME!', 14, 30); g.fillText('TOON TIME!', 14, 30);
+  title(g, t, tv) {
+    // shown for a moment while a channel's video loads
+    const gr = g.createLinearGradient(0, 0, 0, 180); gr.addColorStop(0, '#2b2f4a'); gr.addColorStop(1, '#151726');
+    g.fillStyle = gr; g.fillRect(0, 0, 320, 180);
+    g.fillStyle = '#fff'; g.font = 'bold 26px Georgia, serif'; g.textAlign = 'center';
+    g.fillText(tv.channel.name, 160, 96);
+    g.font = '12px sans-serif'; g.fillStyle = 'rgba(255,255,255,0.6)'; g.fillText('coming up' + '.'.repeat(1 + Math.floor(t * 2) % 3), 160, 120);
+    g.textAlign = 'left';
   },
 };

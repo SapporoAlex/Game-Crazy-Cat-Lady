@@ -1,10 +1,8 @@
 {
-  "_help": "TV channels, in order. \"file\": an mp4 in this folder (leave empty to show the built-in animation named by \"draw\": nature, fish, news, toon). \"nature\": true makes adult cats gather to watch. \"music\": news or documentary, and \"voice\": female or male, add a synthesised music bed and a muffled, wordless presenter.",
+  "_help": "TV channels, in order. \"file\": an mp4 in this folder. \"draw\": the built-in picture shown while it loads (nature, news or title). \"nature\": true makes adult cats gather to watch. \"music\": news or documentary, and \"voice\": female or male, add a synthesised music bed and a muffled, wordless presenter.",
   "channels": [
     { "name": "Wild Wonders", "draw": "nature", "nature": true, "file": "nature.mp4", "music": "documentary", "voice": "male" },
-    { "name": "Fish Tank", "draw": "fish", "file": "" },
     { "name": "World News", "draw": "news", "file": "news.mp4", "music": "news", "voice": "female" },
-    { "name": "Toon Time", "draw": "toon", "file": "" },
-    { "name": "Snowblood", "draw": "toon", "file": "snowblood.mp4" }
+    { "name": "Snowblood", "draw": "title", "file": "snowblood.mp4" }
   ]
 }

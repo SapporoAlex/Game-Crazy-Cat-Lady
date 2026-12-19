@@ -33,7 +33,7 @@ WASD move · Shift run · mouse look (click the canvas; if pointer‑lock is una
 ## Around the house
 - **Sit down**: press E on a chair, stool, the sofa, the armchair, the bench or the window seat. Look around and pat cats from your seat; move (or E) to get up.
 - **TV**: E on the TV turns it on and flips channels (off after the last one). On the nature channel, adult cats gather in front of it to watch and relax — they wander off when hungry. Sit down with the TV on and a cat may come and curl up on your lap.
-  Channels are listed in `public/tv/channels.json`: Wild Wonders (reef video, cats watch it), Fish Tank, World News, Toon Time and Snowblood. A channel can play an mp4 from `public/tv/` (`"file"`) or a built-in animation (`"draw"`). `"music"` (`news` / `documentary`) and `"voice"` (`female` / `male`) add a synthesised music bed and a muffled, wordless presenter.
+  Channels are listed in `public/tv/channels.json`: Wild Wonders (reef video, cats watch it), World News and Snowblood. Each plays an mp4 from `public/tv/` (`"file"`). `"music"` (`news` / `documentary`) and `"voice"` (`female` / `male`) add a synthesised music bed and a muffled, wordless presenter.
 - **Photo frames**: E on a picture frame lets you choose one of your own photos for it (R takes it down). Photos are kept in this browser's storage.
 - **Laptop**: the desk laptop plays a clip of the original 2D *Cat Owner* (`public/laptop/cat-owner.mp4`).
 
