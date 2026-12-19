@@ -164,7 +164,8 @@ export function buildYard(B) {
   B.box(5.35, -10.9, 6.9, 5.4, -0.03, 0.032, 'Moss', { bevel: 0 });
   for (let x = 1.95; x <= 8.8; x += 0.5) { B.ell(x, 0.08, -8.2, 0.12, 0.1, 0.12, 'Hedge', { seg: 8, ring: 5 }); }
   B.extra.graveSlots = [];
-  for (let r = 0; r < 4; r++) for (let c = 0; c < 6; c++) B.extra.graveSlots.push({ x: 2.6 + c * 1.1, z: -9.3 - r * 1.25 });
+  // small stones in neat rows: 10 across, 6 deep
+  for (let r = 0; r < 6; r++) for (let c = 0; c < 10; c++) B.extra.graveSlots.push({ x: 2.45 + c * 0.64, z: -8.9 - r * 0.78 });
   B.box(1.95, -13.4, 0.1, 0.1, 0, 0.9, 'FenceDark', { bevel: 0.01 });
   B.box(1.95, -13.4, 0.2, 0.2, 0.9, 0.22, 'LampHead', { bevel: 0.02 });
 

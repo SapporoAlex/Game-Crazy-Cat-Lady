@@ -106,3 +106,138 @@ export function thud(freq = 110, vol = 0.3) {
   g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
   o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.22);
 }
+
+// ---------------------------------------------------------------- TV sound: music bed + muffled presenter
+// tvSound({ music: 'news' | 'documentary', voice: 'female' | 'male' }) -> { setVolume(v), stop() }
+// Everything is synthesised and scheduled a little ahead of time; nothing here is a recording.
+const NOTE = (n) => 440 * Math.pow(2, (n - 69) / 12);
+// vowel formants (Hz): a, e, i, o, u
+const VOWELS = [[800, 1200], [450, 1900], [320, 2400], [500, 850], [360, 750]];
+
+export function tvSound({ music, voice } = {}) {
+  if (!ctx) return null;
+  const out = ctx.createGain(); out.gain.value = 0; out.connect(master);
+  // the whole thing sounds like it's coming out of a TV across the room
+  const tvLow = ctx.createBiquadFilter(); tvLow.type = 'lowpass'; tvLow.frequency.value = 5200;
+  const tvHigh = ctx.createBiquadFilter(); tvHigh.type = 'highpass'; tvHigh.frequency.value = 110;
+  tvLow.connect(tvHigh); tvHigh.connect(out);
+  const musicBus = ctx.createGain(); musicBus.gain.value = voice ? 0.55 : 0.9; musicBus.connect(tvLow);
+  const voiceBus = ctx.createGain(); voiceBus.gain.value = 1; voiceBus.connect(tvLow);
+  nb ??= noiseBuf();
+  const nodes = new Set();
+  const keep = (n, end) => { nodes.add(n); n.onended = () => nodes.delete(n); n.start(Math.max(ctx.currentTime, n._t ?? ctx.currentTime)); n.stop(end); };
+
+  // ---- music
+  const tone = (type, freq, t, dur, vol, bus = musicBus, cut = 3000, atk = 0.01) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), f = ctx.createBiquadFilter();
+    o.type = type; o.frequency.setValueAtTime(freq, t);
+    f.type = 'lowpass'; f.frequency.value = cut;
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + atk); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    o.connect(f); f.connect(g); g.connect(bus); o._t = t; keep(o, t + dur + 0.05);
+  };
+  const tick = (t, vol, freq = 8000, dur = 0.03) => {
+    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    s.buffer = nb; f.type = 'highpass'; f.frequency.value = freq;
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(musicBus); s._t = t; keep(s, t + dur + 0.02);
+  };
+  const boom = (t, vol) => {
+    const o = ctx.createOscillator(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(95, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.5);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.7);
+    o.connect(g); g.connect(musicBus); o._t = t; keep(o, t + 0.75);
+  };
+  // news: urgent 16th-note ticking, driving bass, brassy stabs and a bright four-note motif (original, in D minor)
+  const NEWS = { bpm: 124, chords: [[50, 53, 57], [46, 50, 53], [53, 57, 60], [48, 52, 55]] };
+  // documentary: slow warm pads with a gentle plucked arpeggio
+  const DOC = { bpm: 72, chords: [[53, 57, 60, 64], [48, 52, 55, 59], [50, 53, 57, 60], [46, 50, 53, 57]] };
+  const M = music === 'news' ? NEWS : music === 'documentary' ? DOC : null;
+  let mT = ctx.currentTime + 0.15, step = 0;
+  function scheduleMusic(until) {
+    if (!M) return;
+    const s16 = 60 / M.bpm / 4;
+    while (mT < until) {
+      const bar = Math.floor(step / 16), pos = step % 16, ch = M.chords[bar % 4], t = mT;
+      if (M === NEWS) {
+        tick(t, pos % 4 === 0 ? 0.05 : 0.025);
+        if (pos % 2 === 0) tone('square', NOTE(ch[0] - 24), t, s16 * 1.6, 0.11, musicBus, 600);
+        if (pos === 0 || pos === 6 || pos === 10) for (const n of ch) tone('sawtooth', NOTE(n + 12), t, s16 * 2.2, 0.035, musicBus, 2400);
+        if (pos === 0) boom(t, bar % 4 === 0 ? 0.5 : 0.28);
+        if (bar % 4 === 0 && pos >= 8 && pos % 2 === 0) {     // the "headline" motif
+          const motif = [74, 77, 81, 79];
+          tone('triangle', NOTE(motif[(pos - 8) / 2]), t, s16 * 3, 0.09, musicBus, 6000);
+          tone('sine', NOTE(motif[(pos - 8) / 2] + 12), t, s16 * 2, 0.03, musicBus, 8000);
+        }
+      } else {
+        if (pos === 0) for (const n of ch) tone('triangle', NOTE(n), t, s16 * 16, 0.035, musicBus, 1400, 0.9);
+        if (pos === 0) tone('sine', NOTE(ch[0] - 12), t, s16 * 16, 0.07, musicBus, 500, 0.4);
+        if (pos % 4 === 2) tone('sine', NOTE(ch[(pos / 4 | 0) % ch.length] + 12), t, s16 * 5, 0.04, musicBus, 4000, 0.005);
+      }
+      mT += s16; step++;
+    }
+  }
+
+  // ---- voice: a mumbling presenter behind glass. Real-sounding rhythm and intonation, no words.
+  const female = voice === 'female';
+  const base = female ? 205 : 112, fScale = female ? 1.17 : 1;
+  let src = null, f1 = null, f2 = null, vg = null, nz = null, nzg = null;
+  if (voice) {
+    src = ctx.createOscillator(); src.type = 'sawtooth'; src.frequency.value = base;
+    const vib = ctx.createOscillator(), vibG = ctx.createGain(); vib.frequency.value = 5.2; vibG.gain.value = base * 0.012;
+    vib.connect(vibG); vibG.connect(src.frequency);
+    f1 = ctx.createBiquadFilter(); f1.type = 'bandpass'; f1.Q.value = 6;
+    f2 = ctx.createBiquadFilter(); f2.type = 'bandpass'; f2.Q.value = 9;
+    const f2g = ctx.createGain(); f2g.gain.value = 0.5;
+    vg = ctx.createGain(); vg.gain.value = 0.0001;
+    const muffle = ctx.createBiquadFilter(); muffle.type = 'lowpass'; muffle.frequency.value = female ? 1250 : 1000; muffle.Q.value = 0.7;
+    const vout = ctx.createGain(); vout.gain.value = female ? 2.6 : 3.0;
+    src.connect(f1); src.connect(f2); f1.connect(vg); f2.connect(f2g); f2g.connect(vg);
+    vg.connect(muffle); muffle.connect(vout); vout.connect(voiceBus);
+    // breathy consonants
+    nz = ctx.createBufferSource(); nz.buffer = nb; nz.loop = true;
+    const nzf = ctx.createBiquadFilter(); nzf.type = 'bandpass'; nzf.frequency.value = 2500; nzf.Q.value = 1.2;
+    nzg = ctx.createGain(); nzg.gain.value = 0.0001;
+    nz.connect(nzf); nzf.connect(nzg); nzg.connect(muffle);
+    for (const n of [src, vib, nz]) { nodes.add(n); n.start(); }
+  }
+  let vT = ctx.currentTime + 0.6, inPhrase = 0, phraseLen = 0;
+  function scheduleVoice(until) {
+    if (!voice) return;
+    while (vT < until) {
+      if (inPhrase >= phraseLen) {                  // breath between sentences
+        vT += 0.35 + Math.random() * 0.6;
+        inPhrase = 0; phraseLen = 8 + Math.floor(Math.random() * 14);
+        continue;
+      }
+      const p = inPhrase / phraseLen;
+      // sentence melody: start a touch high, drift down, little lift on stressed syllables, drop at the end
+      const stress = Math.random() < 0.25 ? 1.12 : 1;
+      const pitch = base * (1.08 - 0.2 * p) * stress * (p > 0.85 ? 0.92 : 1) * (0.97 + Math.random() * 0.06);
+      const dur = (female ? 0.13 : 0.15) + Math.random() * 0.09;
+      const v = VOWELS[Math.floor(Math.random() * VOWELS.length)];
+      const t = vT;
+      src.frequency.setTargetAtTime(pitch, t, 0.03);
+      f1.frequency.setTargetAtTime(v[0] * fScale, t, 0.025);
+      f2.frequency.setTargetAtTime(v[1] * fScale, t, 0.025);
+      if (Math.random() < 0.5) { nzg.gain.setValueAtTime(0.0001, t); nzg.gain.linearRampToValueAtTime(0.05, t + 0.015); nzg.gain.linearRampToValueAtTime(0.0001, t + 0.05); }
+      vg.gain.setTargetAtTime(0.22 * stress, t + 0.02, 0.02);
+      vg.gain.setTargetAtTime(0.0001, t + dur * 0.75, 0.025);
+      vT += dur + (Math.random() < 0.18 ? 0.06 + Math.random() * 0.08 : 0.01);   // little gaps between words
+      inPhrase++;
+    }
+  }
+
+  const timer = setInterval(() => { const until = ctx.currentTime + 0.25; scheduleMusic(until); scheduleVoice(until); }, 60);
+  scheduleMusic(ctx.currentTime + 0.25); scheduleVoice(ctx.currentTime + 0.25);
+  let stopped = false;
+  return {
+    node: out, voiceNode: voiceBus, musicNode: musicBus,
+    setVolume(v) { if (!stopped) out.gain.setTargetAtTime(enabled ? v : 0, ctx.currentTime, 0.08); },
+    stop() {
+      if (stopped) return; stopped = true;
+      clearInterval(timer);
+      out.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+      setTimeout(() => { for (const n of nodes) { try { n.stop(); } catch { /* already stopped */ } } nodes.clear(); out.disconnect(); }, 300);
+    },
+  };
+}

@@ -146,7 +146,6 @@ export class Papers {
 // ------------------------------------------------------------------ graves
 const stoneMat = new THREE.MeshStandardMaterial({ color: 0xa9acb2, roughness: 0.85 });
 const moundMat = new THREE.MeshStandardMaterial({ color: 0x5f4630, roughness: 1 });
-const grassMat = new THREE.MeshStandardMaterial({ color: 0x5aa04a, roughness: 1 });
 const flowerMats = [0xf27fc2, 0xffd23f, 0xfbfbfb, 0x9b7bff].map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.7 }));
 export function ageText(months) {
   const y = Math.floor(months / 12), m = months % 12;
@@ -159,43 +158,44 @@ function wrap(g, text, maxW) {
   if (cur) lines.push(cur);
   return lines;
 }
-function graveTexture(r) {
-  const W = 256, Hh = 320, c = document.createElement('canvas'); c.width = W; c.height = Hh; const g = c.getContext('2d');
-  // rounded-top stone face
-  g.fillStyle = '#b9bcc2'; g.beginPath(); g.moveTo(0, Hh); g.lineTo(0, 110); g.arc(128, 110, 128, Math.PI, 0); g.lineTo(W, Hh); g.closePath(); g.fill();
-  g.strokeStyle = 'rgba(70,72,80,0.5)'; g.lineWidth = 5; g.beginPath(); g.moveTo(14, Hh); g.lineTo(14, 112); g.arc(128, 112, 114, Math.PI, 0); g.lineTo(242, Hh); g.stroke();
+// small stone face: paw, name and age. The full inscription is in the gravestone panel (E).
+function graveTexture(r, shape) {
+  const W = 192, Hh = 192, c = document.createElement('canvas'); c.width = W; c.height = Hh; const g = c.getContext('2d');
+  g.fillStyle = '#c3c6cc';
+  if (shape === 'arch') { g.beginPath(); g.moveTo(0, Hh); g.lineTo(0, 96); g.arc(96, 96, 96, Math.PI, 0); g.lineTo(W, Hh); g.closePath(); g.fill(); }
+  else { g.beginPath(); g.ellipse(96, 96, 96, 96, 0, 0, Math.PI * 2); g.fill(); }
   g.fillStyle = '#3c3f48'; g.textAlign = 'center';
-  g.font = '28px serif'; g.fillText('🐾', 128, 54);
-  g.font = 'italic 15px Georgia, serif'; g.fillText('In loving memory of', 128, 82);
-  g.font = 'bold 36px Georgia, serif'; g.fillText(r.name, 128, 122, 220);
-  g.font = '17px Georgia, serif';
-  g.fillText(`${r.sex === 'male' ? '♂ Boy' : '♀ Girl'} · aged ${ageText(r.months)}`, 128, 152, 225);
-  let y = 180;
-  g.font = 'italic 16px Georgia, serif';
-  for (const l of wrap(g, `Passed from ${r.cause}`, 210)) { g.fillText(l, 128, y); y += 20; }
-  if (r.motherOf?.length) {
-    g.font = '15px Georgia, serif'; y += 4;
-    const names = r.motherOf.length > 6 ? r.motherOf.slice(0, 6).join(', ') + ` & ${r.motherOf.length - 6} more` : r.motherOf.join(', ');
-    for (const l of wrap(g, `Mother of ${names}`, 215).slice(0, 4)) { g.fillText(l, 128, y); y += 19; }
-  }
-  g.font = '13px Georgia, serif'; g.fillStyle = '#555'; g.fillText(`Day ${r.day}`, 128, Hh - 14);
+  g.font = '30px serif'; g.fillText('🐾', 96, shape === 'arch' ? 58 : 62);
+  g.font = 'bold 38px Georgia, serif'; g.fillText(r.name, 96, 108, 170);
+  g.font = '20px Georgia, serif'; g.fillText(`${r.sex === 'male' ? '♂' : '♀'} ${ageText(r.months)}`, 96, 138, 170);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
   return t;
 }
+const SMALL = 0.17;   // face height of a headstone in metres
 function makeGrave(r) {
   const g = new THREE.Group();
-  const w = 0.5, h = 0.42, d = 0.1;
-  const base = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.08, 0.2), stoneMat); base.position.y = 0.04; g.add(base);
-  const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stoneMat); body.position.y = 0.08 + h / 2; g.add(body);
-  const top = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, d, 24, 1, false, -Math.PI / 2, Math.PI), stoneMat);
-  top.rotation.set(-Math.PI / 2, 0, 0); top.position.y = 0.08 + h; g.add(top);   // arch points up
-  const face = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.98, (h + w / 2) * 0.98), new THREE.MeshStandardMaterial({ map: graveTexture(r), transparent: true, roughness: 0.8 }));
-  face.position.set(0, 0.08 + (h + w / 2) / 2, d / 2 + 0.002); g.add(face);
-  const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), moundMat); mound.scale.set(0.3, 0.07, 0.42); mound.position.set(0, 0, -0.5); g.add(mound);
-  const grass = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), grassMat); grass.scale.set(0.26, 0.075, 0.36); grass.position.set(0, 0.004, -0.5); g.add(grass);
-  for (let i = 0; i < 5; i++) {
-    const f = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), flowerMats[(i + r.name.length) % flowerMats.length]);
-    f.position.set(rnd(-0.18, 0.18), 0.075, -0.5 + rnd(-0.25, 0.25)); f.scale.y = 0.5; g.add(f);
+  // alternate between a little arched headstone and a flat pebble lying in the grass
+  const shape = (r.id ?? r.name.length) % 2 ? 'pebble' : 'arch';
+  const faceMat = new THREE.MeshStandardMaterial({ map: graveTexture(r, shape), transparent: true, roughness: 0.8 });
+  if (shape === 'arch') {
+    const w = 0.22, h = SMALL - w / 2, d = 0.045;
+    const base = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.025, 0.09), stoneMat); base.position.y = 0.012; g.add(base);
+    const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), stoneMat); body.position.y = 0.025 + h / 2; g.add(body);
+    const top = new THREE.Mesh(new THREE.CylinderGeometry(w / 2, w / 2, d, 20, 1, false, -Math.PI / 2, Math.PI), stoneMat);
+    top.rotation.set(-Math.PI / 2, 0, 0); top.position.y = 0.025 + h; g.add(top);
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(w * 0.96, (h + w / 2) * 0.96), faceMat);
+    face.position.set(0, 0.025 + (h + w / 2) / 2, d / 2 + 0.002); g.add(face);
+    g.rotation.z = rnd(-0.05, 0.05);
+  } else {
+    const st = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 12), stoneMat); st.scale.set(0.14, 0.05, 0.12); st.position.y = 0.02; g.add(st);
+    const face = new THREE.Mesh(new THREE.CircleGeometry(0.105, 24), faceMat);
+    face.rotation.x = -Math.PI / 2 + 0.35; face.position.set(0, 0.068, 0.0); g.add(face);   // tipped towards you
+  }
+  // a little patch of soil behind the stone, with a few flowers on it
+  const mound = new THREE.Mesh(new THREE.SphereGeometry(1, 14, 6, 0, Math.PI * 2, 0, Math.PI / 2), moundMat); mound.scale.set(0.11, 0.022, 0.15); mound.position.set(0, 0, -0.2); g.add(mound);
+  for (let i = 0; i < 3; i++) {
+    const f = new THREE.Mesh(new THREE.SphereGeometry(0.016, 8, 6), flowerMats[(i + r.name.length) % flowerMats.length]);
+    f.position.set(rnd(-0.06, 0.06), 0.022, -0.2 + rnd(-0.08, 0.08)); f.scale.y = 0.6; g.add(f);
   }
   return g;
 }
@@ -204,7 +204,7 @@ export class Graves {
   slotFor(i) {
     if (i < this.slots.length) return this.slots[i];
     const k = i - this.slots.length;   // overflow: rows in the west half of the garden
-    return { x: -8.0 + (k % 4) * 1.1, z: -8.0 - Math.floor(k / 4) * 1.25 };
+    return { x: -8.3 + (k % 6) * 0.6, z: -8.0 - Math.floor(k / 6) * 0.7 };
   }
   add(r) {
     const s = this.slotFor(this.list.length), m = makeGrave(r);

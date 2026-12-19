@@ -10,11 +10,12 @@ npm run dev      # then open the printed URL
 
 ## Controls
 WASD move · Shift run · mouse look (click the canvas; if pointer‑lock is unavailable, hold right‑mouse and drag)
-1 Pat · 2 Kibble · 3 Medicine · 4 Spray bottle · 5 Matchmaker · 6 Litter scoop (or mouse wheel) · E interact · M top‑down map · Esc pause
+1 Pat · 2 Kibble · 3 Medicine · 4 Spray bottle · 5 Matchmaker · 6 Litter scoop (or mouse wheel) · E interact · Q pick up / put down a cat · M top‑down map · Esc pause
 
 ## Care loop
 - **Feed**: fill the bowl in the kitchen. The kibble bag refills every morning with one portion per cat. Hungry cats walk to the bowl; hand‑feed with the kibble tool.
 - **Pat**: hold click — cats purr, get calmer and love you more.
+- **Pick up**: Q on a calm cat to carry them (one at a time), Q again to set them down where you look — on the floor or a piece of furniture. Cross or fighting cats won't let you; others wriggle free after a while.
 - **Medicine**: sick 🤒 cats; **Spray**: break up fights 💢 (spraying innocent cats upsets them).
 - **Litter**: each cat poops once a day. The tray in the bedroom holds 5; when it's full (or a cat is outside) they go wherever they are. Clean up with the scoop.
 - **Breed**: Matchmaker on a boy + girl adult → courtship → pregnancy → kittens (cats also pair up naturally).
@@ -28,6 +29,13 @@ WASD move · Shift run · mouse look (click the canvas; if pointer‑lock is una
 - Cars drive along the street. You can't leave your lot, but cats can — and cars can hit them.
 - Birds visit the birdbath in the daytime; cats outside will stalk and pounce on them.
 - A newspaper (date + a cat fact headline) lands on the doorstep every morning. Read it, recycle it, or let them pile up.
+
+## Around the house
+- **Sit down**: press E on a chair, stool, the sofa, the armchair, the bench or the window seat. Look around and pat cats from your seat; move (or E) to get up.
+- **TV**: E on the TV turns it on and flips channels (off after the last one). On the nature channel, adult cats gather in front of it to watch and relax — they wander off when hungry. Sit down with the TV on and a cat may come and curl up on your lap.
+  Channels are listed in `public/tv/channels.json`: Wild Wonders (reef video, cats watch it), Fish Tank, World News, Toon Time and Snowblood. A channel can play an mp4 from `public/tv/` (`"file"`) or a built-in animation (`"draw"`). `"music"` (`news` / `documentary`) and `"voice"` (`female` / `male`) add a synthesised music bed and a muffled, wordless presenter.
+- **Photo frames**: E on a picture frame lets you choose one of your own photos for it (R takes it down). Photos are kept in this browser's storage.
+- **Laptop**: the desk laptop plays a clip of the original 2D *Cat Owner* (`public/laptop/cat-owner.mp4`).
 
 ## Saving
 The game saves to the browser's localStorage automatically (every 20 s, at dawn, on pause and when you leave the page). Use **Continue** on the menu to carry on.
