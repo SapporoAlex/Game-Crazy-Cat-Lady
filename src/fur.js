@@ -6,6 +6,8 @@ export const COATS = {
   black:  { base: [0.045, 0.045, 0.055], stripe: [0.02, 0.02, 0.025], belly: [0.09, 0.09, 0.1], stripeAmt: 0.25, eyes: 0xd8d020, label: 'Black' },
   brown:  { base: [0.36, 0.22, 0.12], stripe: [0.13, 0.075, 0.04], belly: [0.62, 0.46, 0.3], stripeAmt: 1.0,  eyes: 0x6bbf3a, label: 'Brown tabby' },
   orange: { base: [0.9, 0.46, 0.14], stripe: [0.68, 0.27, 0.06], belly: [0.99, 0.8, 0.55], stripeAmt: 1.0,  eyes: 0xe0a21c, label: 'Orange tabby' },
+  grey:   { base: [0.42, 0.45, 0.5], stripe: [0.34, 0.36, 0.41], belly: [0.55, 0.57, 0.61], stripeAmt: 0.15, eyes: 0x3fbf6a, label: 'Grey' },
+  greytabby: { base: [0.56, 0.56, 0.56], stripe: [0.2, 0.2, 0.21], belly: [0.85, 0.84, 0.82], stripeAmt: 1.0, eyes: 0xd9b030, label: 'Grey tabby' },
   yellow: { base: [0.94, 0.8, 0.46], stripe: [0.82, 0.62, 0.3], belly: [1, 0.93, 0.74], stripeAmt: 0.55, eyes: 0x4cc46a, label: 'Golden' },
 };
 
