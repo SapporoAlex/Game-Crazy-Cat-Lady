@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "models": "cd tools && /opt/anaconda3/bin/python3 blobs.py && cd .. && blender -b -P tools/build_cat.py && blender -b -P tools/build_house.py"
+    "models": "cd tools && /opt/anaconda3/bin/python3 blobs.py && cd .. && blender -b -P tools/build_cat.py"
   },
   "keywords": [],
   "author": "",

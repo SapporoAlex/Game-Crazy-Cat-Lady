@@ -39,3 +39,24 @@ button:hover{background:#f6ecff}button.primary{background:#ff7aa8;border-color:#
 #stats{text-align:left;font-size:17px;line-height:1.8;margin:8px 0 14px}
 
 @media (max-width:620px){.slot{width:56px;height:62px;font-size:22px}.slot span{font-size:9px}#toolbar{gap:5px}#toasts{bottom:90px;max-width:80vw}.chip{font-size:12px;padding:4px 10px}#alerts{top:auto;bottom:160px;right:8px}}
+
+/* newspaper */
+#paper{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,92vw);z-index:8;background:#f3efe4}
+.newspaper{font-family:Georgia,"Times New Roman",serif;color:#1d1b18}
+.newspaper .mast{font-size:40px;font-weight:700;text-align:center;letter-spacing:1px;border-bottom:3px double #1d1b18;padding-bottom:4px}
+.newspaper .dateline{display:flex;justify-content:space-between;font-size:12px;border-bottom:1px solid #1d1b18;padding:3px 0;margin-bottom:10px;font-style:italic}
+.newspaper h2{font-size:28px;line-height:1.1;margin:6px 0 8px;text-align:center}
+.newspaper .deck span,.newspaper .cols span{display:block;height:6px;background:#bdb7a8;border-radius:2px;margin:6px auto}
+.newspaper .deck{margin-bottom:10px}
+.newspaper .cols{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;border-top:1px solid #1d1b18;padding-top:8px}
+.newspaper .cols span{height:4px;margin:6px 0}
+.newspaper .photo{height:72px;background:#d8d2c2;display:flex;align-items:center;justify-content:center;font-size:44px;filter:grayscale(1);margin-bottom:6px}
+.newspaper .sub{height:10px;background:#8f897b;width:70%;margin:10px 0}
+#paper .card-actions{align-items:center;gap:6px;margin-top:10px}
+#paper .card-actions .tiny{flex:1;margin:0}
+/* gravestone */
+#grave{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:340px;z-index:8;background:transparent;box-shadow:none}
+.stone{background:linear-gradient(#c3c6cc,#a3a7ae);border-radius:150px 150px 14px 14px;padding:34px 24px 22px;text-align:center;font-family:Georgia,serif;color:#33363d;box-shadow:0 10px 40px rgba(30,20,50,.45);line-height:1.5}
+.stone h2{font-size:32px;margin:4px 0}
+.stone .g-paw{font-size:28px}.stone .g-cause{font-style:italic;margin:6px 0}.stone .g-day{font-size:12px;opacity:.7;margin-top:10px}
+#grave .card-actions{justify-content:center;margin-top:10px}

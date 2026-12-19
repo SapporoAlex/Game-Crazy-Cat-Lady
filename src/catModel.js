@@ -81,6 +81,10 @@ const POSES = {
     bodyY: -0.078, headX: -0.2, headZ: 0.25, fuL: -1.35, fuR: -1.35, flL: 1.55, flR: 1.55, huL: -1.3, huR: -1.3, hlL: 2.4, hlR: 2.4,
     tailBase: 0.4, tailCurl: 0.0, tailYaw: 0.4, tailSway: 0.4, eyes: 0.1, earZ: -0.1,
   },
+  stalk: {
+    bodyY: -0.05, bodyPitch: 0.06, headX: 0.05, earZ: -0.15, earX: 0.2, tailBase: -0.15, tailCurl: 0.05, tailSway: 0.35, tailSwaySpeed: 4,
+    pupil: 1.7, fuL: 0.1, fuR: 0.1, huL: -0.25, huR: -0.25, hlL: 0.5, hlR: 0.5,
+  },
   stretch: {
     bodyPitch: 0.35, bodyY: -0.04, headX: 0.1, fuL: -0.7, fuR: -0.7, flL: 0.6, flR: 0.6, tailBase: 1.2, tailCurl: 0.1,
   },
@@ -177,7 +181,7 @@ export class CatModel {
     for (const key of KEYS) c[key] = lerp(c[key], preset[key], k);
 
     // gait
-    const moving = (mode === 'walk' || mode === 'run' || mode === 'scared' && s.speed > 0.2 || mode === 'fight' && s.speed > 0.2);
+    const moving = (mode === 'walk' || mode === 'run' || mode === 'stalk' && s.speed > 0.05 || mode === 'scared' && s.speed > 0.2 || mode === 'fight' && s.speed > 0.2);
     let gait = { fuL: 0, fuR: 0, flL: 0, flR: 0, huL: 0, huR: 0, hlL: 0, hlR: 0, bob: 0, roll: 0 };
     this.gaitAmt = lerp(this.gaitAmt ?? 0, moving ? 1 : 0, 1 - Math.exp(-dt * 10));
     if (this.gaitAmt > 0.01) {

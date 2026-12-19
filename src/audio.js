@@ -74,3 +74,35 @@ export function pop(freq = 700, vol = 0.25) {
   o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.2);
 }
 export function chime() { pop(660, 0.2); setTimeout(() => pop(880, 0.2), 110); setTimeout(() => pop(1175, 0.2), 220); }
+export function honk() {
+  if (!ctx || !enabled) return;
+  const t = ctx.currentTime, g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.02); g.gain.setValueAtTime(0.12, t + 0.32); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
+  for (const f of [415, 523]) { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = f; o.connect(g); o.start(t); o.stop(t + 0.42); }
+  g.connect(master);
+}
+export function chirp(p = 1) {
+  if (!ctx || !enabled) return;
+  const t = ctx.currentTime;
+  for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), s = t + i * 0.11;
+    o.type = 'sine'; o.frequency.setValueAtTime(3200 * p, s); o.frequency.exponentialRampToValueAtTime(4800 * p, s + 0.05); o.frequency.exponentialRampToValueAtTime(2900 * p, s + 0.08);
+    g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(0.05, s + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.09);
+    o.connect(g); g.connect(master); o.start(s); o.stop(s + 0.1);
+  }
+}
+export function rustle(vol = 0.15, dur = 0.35) {
+  if (!ctx || !enabled) return;
+  nb ??= noiseBuf();
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime;
+  s.buffer = nb; f.type = 'bandpass'; f.frequency.value = 2200; f.Q.value = 0.8;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t, Math.random()); s.stop(t + dur);
+}
+export function thud(freq = 110, vol = 0.3) {
+  if (!ctx || !enabled) return;
+  const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 0.5, t + 0.15);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.22);
+}

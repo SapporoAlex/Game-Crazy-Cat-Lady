@@ -2,13 +2,18 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { loadCatTemplate } from './catModel.js';
 import { loadWorld } from './world.js';
-import { Cat, HOUR, DAY, stageOf, ageMonths, makeIcon } from './cat.js';
+import { Cat, HOUR, DAY, stageOf, ageMonths, makeIcon, getNextId, setNextId } from './cat.js';
 import { COATS } from './fur.js';
-import { initAudio, setSound, meow, hiss, purr, spray, pop, chime } from './audio.js';
+import { initAudio, setSound, meow, hiss, purr, spray, pop, chime, rustle, thud } from './audio.js';
+import { makeHand, makeScoop } from './hand.js';
+import { Poops, Papers, Graves, headlineFor, gameDate, fmtDate, ageText } from './props.js';
+import { Birds } from './birds.js';
+import { Traffic } from './traffic.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rnd = (a, b) => a + Math.random() * (b - a);
+const SAVE_KEY = 'catowner3d.save.v1';
 
 // ------------------------------------------------------------------ renderer / scene
 const canvas = $('c');
@@ -18,25 +23,24 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x9ec8e8);
+scene.fog = new THREE.Fog(0x9ec8e8, 45, 170);
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
 scene.environmentIntensity = 0.45;
 const hemi = new THREE.HemisphereLight(0xfff3e0, 0x9a8870, 1.1);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff0d8, 1.0); sun.position.set(-8, 14, 6); scene.add(sun);
 
-const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 300);
+const camera = new THREE.PerspectiveCamera(70, 1, 0.05, 400);
 scene.add(camera);
-const mapCam = new THREE.OrthographicCamera(-8, 8, 7, -7, 0.1, 100);
-mapCam.position.set(0, 40, 0); mapCam.up.set(0, 0, -1); mapCam.lookAt(0, 0, 0);
+const MAP_C = { x: 0, z: 2.2 };
+const mapCam = new THREE.OrthographicCamera(-8, 8, 7, -7, 0.1, 200);
+mapCam.position.set(MAP_C.x, 80, MAP_C.z); mapCam.up.set(0, 0, -1); mapCam.lookAt(MAP_C.x, 0, MAP_C.z);
 
 function resize() {
   renderer.setSize(innerWidth, innerHeight, false);
   camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
-  const a = innerWidth / innerHeight, h = 7.4;
-  const w = Math.max(h * a, 8.5 * 1.0);
-  mapCam.left = -Math.max(w, 7.8 * a / a) ; mapCam.right = Math.max(w, 7.8); mapCam.top = h; mapCam.bottom = -h;
-  if (a < 14 / 12) { mapCam.left = -7.6; mapCam.right = 7.6; mapCam.top = 7.6 / a; mapCam.bottom = -7.6 / a; }
-  else { mapCam.top = 6.6; mapCam.bottom = -6.6; mapCam.left = -6.6 * a; mapCam.right = 6.6 * a; }
+  const a = innerWidth / innerHeight, hh = Math.max(18, 15 / a);
+  mapCam.top = hh; mapCam.bottom = -hh; mapCam.left = -hh * a; mapCam.right = hh * a;
   mapCam.updateProjectionMatrix();
 }
 addEventListener('resize', resize); resize();
@@ -44,10 +48,10 @@ addEventListener('resize', resize); resize();
 // ------------------------------------------------------------------ game state
 const G = {
   scene, cats: [], world: null, stats: { adopted: 0, born: 0, died: 0, high: 0, oldest: 0 },
-  bowl: { food: 3, max: 5 }, bag: 6, hour: 8, day: 1, t: 8 * HOUR, isNight: false,
+  bowl: { food: 3, max: 5 }, bag: 2, hour: 8, day: 1, t: 8 * HOUR, isNight: false, time: 0,
   player: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, eye: new THREE.Vector3(), bob: 0 },
-  playing: false, paused: false, map: false, tool: 0, water: 100, matchSel: null,
-  toast, chime, spawnIcon, dust, randomPoint, takeFood, startFight, endFight, finishLove, addCat,
+  playing: false, paused: false, map: false, tool: 0, water: 100, matchSel: null, startDate: new Date().toISOString(),
+  toast, chime, spawnIcon, dust, randomPoint, takeFood, startFight, endFight, finishLove, addCat, startPlay, canGoOut, canStayOut,
 };
 
 function toast(msg, kind = '') {
@@ -80,41 +84,51 @@ function updateFloaters(dt) {
   }
 }
 
-function randomPoint(room) {
-  const w = G.world;
-  for (let k = 0; k < 20; k++) {
-    const names = ['bed', 'kit', 'liv', 'liv'];
-    const r = w.rooms[room || names[Math.floor(Math.random() * 4)]];
-    const p = { x: rnd(r.x0 + 0.5, r.x1 - 0.5), z: rnd(r.z0 + 0.5, r.z1 - 0.5) };
-    const t = { x: p.x, z: p.z };
-    if (!w.collide(t, 0.2, true)) return p;
+const WEIGHTS = { in: [['bed', 1], ['kit', 1], ['liv', 2]], out: [['back', 4], ['front', 2.2], ['sideW', 0.7], ['sideE', 0.7], ['street', 1.1]] };
+function randomPoint(kind = 'in') {
+  const W = G.world, list = WEIGHTS[kind] ?? [[kind, 1]];
+  const total = list.reduce((s, [, w]) => s + w, 0);
+  for (let k = 0; k < 6; k++) {
+    let r = Math.random() * total, area = list[0][0];
+    for (const [a, w] of list) { if ((r -= w) <= 0) { area = a; break; } }
+    const p = W.randomIn(area);
+    if (p) return p;
   }
-  return { x: 0.5, z: 1.5 };
+  return kind === 'in' ? { x: 1, z: 3 } : { x: 1, z: -9 };
 }
 function takeFood() { G.bowl.food = Math.max(0, G.bowl.food - 1); G.world.setBowl(G.bowl.food); }
+const playerInside = () => G.world.inHouse(G.player.pos.x, G.player.pos.z);
+const anyDoorOpen = () => G.world.doorOpen('front') || G.world.doorOpen('back');
+// cats head out only at night, through an open door, while you're outside too; once out they stay out while it's night and a door is open
+function canGoOut() { return G.isNight && anyDoorOpen() && !playerInside(); }
+function canStayOut() { return G.isNight && anyDoorOpen(); }
 
 function addCat(o = {}) {
   const spawn = G.world.carrier;
   const c = new Cat(G, { x: o.x ?? spawn.x + rnd(-0.2, 0.2), z: o.z ?? spawn.z + rnd(-0.3, 0.3), ...o });
   G.cats.push(c);
   if (o.age == null) c.age = rnd(0.3, 3.5);
-  if (!o.silent) { G.stats.adopted++; }
+  if (!o.silent) G.stats.adopted++;
+  c.mapDot.visible = G.map;
   return c;
 }
 
-// ------------------------------------------------------------------ fights / love
-function startFight(a) {
-  const cands = G.cats.filter((c) => c !== a && !c.dead && !c.fighting && !c.sick && !c.sleeping && c.age > 1.5 && !c.love);
-  if (!cands.length) { a.stress = 6; return; }
+// ------------------------------------------------------------------ fights / play / love
+const busy = (c) => c.dead || c.fighting || c.sick || c.sleeping || c.love || c.perch || c.jump || c.act === 'play' || c.act === 'poop';
+function startFight(a, outdoor = false) {
+  const cands = G.cats.filter((c) => c !== a && !busy(c) && c.age > 1.5 && c.inside === a.inside && Math.hypot(c.x - a.x, c.z - a.z) < (outdoor ? 5 : 9));
+  if (!cands.length) { if (!outdoor) a.stress = 6; return false; }
   cands.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z));
   const b = cands[0];
   for (const [x, y] of [[a, b], [b, a]]) {
-    x.fighting = true; x.partner = y; x.act = 'fight'; x.fx = x.fz = undefined; x.wake(true); x.leavePerch();
-    if (x.act !== 'jump') x.act = 'fight';
-    x.stress = Math.max(x.stress, 8);
+    x.endPlay(); x.fighting = true; x.partner = y; x.fx = x.fz = undefined; x.wake(true); x.leavePerch();
+    x.act = 'fight'; x.fightT = outdoor ? rnd(6, 11) : 999;
+    x.stress = Math.max(x.stress, outdoor ? 5 : 8);
   }
-  toast(`Fight! 💢 ${a.name} vs ${b.name} — grab the spray bottle (4)!`, 'bad');
-  hiss(0.5, 0.8);
+  const near = Math.hypot(G.player.pos.x - a.x, G.player.pos.z - a.z) < 16;
+  if (!outdoor || near) toast(`${outdoor ? 'Scrap outside!' : 'Fight!'} 💢 ${a.name} vs ${b.name} — grab the spray bottle (4)!`, 'bad');
+  if (near) hiss(0.5, 0.8);
+  return true;
 }
 function endFight(c, sprayed) {
   const o = c.partner;
@@ -123,14 +137,23 @@ function endFight(c, sprayed) {
     x.fighting = false; x.partner = null; x.fx = x.fz = undefined;
     if (x.health < 60) x.injured = true;
     if (sprayed) { x.stress = 0; x.scare(4, (c.x + (o ? o.x : c.x)) / 2 + rnd(-0.3, 0.3), (c.z + (o ? o.z : c.z)) / 2 + rnd(-0.3, 0.3)); }
-    else { x.act = 'idle'; x.actT = 2; x.idlePose = 'sit'; }
+    else { x.stress = Math.min(x.stress, 3); x.act = 'idle'; x.actT = 2; x.idlePose = 'sit'; }
   }
+}
+function startPlay(a) {
+  const cands = G.cats.filter((c) => c !== a && !busy(c) && !c.hungry && c.inside === a.inside && Math.hypot(c.x - a.x, c.z - a.z) < 5 && G.world.roomAt(c.x, c.z) === G.world.roomAt(a.x, a.z));
+  if (!cands.length || busy(a)) return false;
+  const b = cands[Math.floor(Math.random() * cands.length)];
+  const T = rnd(6, 11);
+  for (const [x, y] of [[a, b], [b, a]]) { x.act = 'play'; x.playPartner = y; x.playT = T; x.lead = x === a; x.swapT = rnd(1.5, 3); x.playTgt = null; x.path = []; }
+  return true;
 }
 function canBreed(a, b) {
   if (!a || !b || a === b) return 'Pick two different cats';
   if (a.sex === b.sex) return 'You need one boy and one girl';
   const f = a.sex === 'female' ? a : b, m = f === a ? b : a;
   for (const c of [f, m]) { if (c.dead) return 'Not possible'; if (!c.adult) return `${c.name} is too young`; if (c.sick) return `${c.name} is sick`; if (c.age > 16) return `${c.name} is too old`; }
+  if (f.inside !== m.inside) return 'They need to be on the same side of the door';
   if (f.pregnant) return `${f.name} is already expecting`;
   if (f.cooldown > 0) return `${f.name} needs a rest after the last litter`;
   return null;
@@ -138,7 +161,7 @@ function canBreed(a, b) {
 function breed(a, b) {
   const err = canBreed(a, b);
   if (err) { toast(err, 'warn'); return false; }
-  for (const [x, y] of [[a, b], [b, a]]) { x.wake(true); x.leavePerch(); x.love = y; x.loveT = 0; x.act = 'love'; x.path = []; }
+  for (const [x, y] of [[a, b], [b, a]]) { x.wake(true); x.endPlay(); x.leavePerch(); x.love = y; x.loveT = 0; x.act = 'love'; x.path = []; }
   toast(`${a.name} and ${b.name} are getting to know each other 💞`, 'good');
   return true;
 }
@@ -155,6 +178,7 @@ const TOOLS = [
   { key: '3', icon: '💊', name: 'Medicine' },
   { key: '4', icon: '🔫', name: 'Spray' },
   { key: '5', icon: '💞', name: 'Match' },
+  { key: '6', icon: '🧹', name: 'Scoop' },
 ];
 TOOLS.forEach((t, i) => {
   const d = document.createElement('div'); d.className = 'slot'; d.innerHTML = `<i>${t.key}</i>${t.icon}<span>${t.name}</span>`;
@@ -170,15 +194,11 @@ function selectTool(i) {
 const held = new THREE.Group(); camera.add(held); held.position.set(0.3, -0.27, -0.55);
 const mk = (geo, color, rough = 0.6) => new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color, roughness: rough }));
 const heldItems = [];
+const hand = makeHand();
 {
-  // hand (glove)
-  const h = new THREE.Group();
-  const palm = mk(new THREE.BoxGeometry(0.1, 0.03, 0.11), 0xffffff); palm.geometry.translate(0, 0, 0);
-  h.add(palm);
-  for (let i = 0; i < 4; i++) { const f = mk(new THREE.CapsuleGeometry(0.0115, 0.07, 4, 8), 0xffffff); f.rotation.x = Math.PI / 2; f.position.set(-0.039 + i * 0.026, 0, -0.1); h.add(f); }
-  const th = mk(new THREE.CapsuleGeometry(0.013, 0.05, 4, 8), 0xffffff); th.rotation.set(Math.PI / 2, 0, -0.8); th.position.set(0.07, 0, -0.03); h.add(th);
-  const cuff = mk(new THREE.CylinderGeometry(0.05, 0.055, 0.08, 16), 0xff7aa8); cuff.rotation.x = Math.PI / 2; cuff.position.z = 0.1; h.add(cuff);
-  h.rotation.set(-0.5, 0.2, 0); h.scale.setScalar(0.5); heldItems.push(h);
+  const h = new THREE.Group(); h.add(hand);
+  hand.rotation.set(0.35, 0.25, 0.05); hand.position.set(-0.05, 0.06, 0.02); hand.scale.setScalar(1.2);
+  heldItems.push(h);
   // scoop of kibble
   const s = new THREE.Group();
   const bowl = mk(new THREE.SphereGeometry(0.07, 16, 10, 0, Math.PI * 2, Math.PI / 2, Math.PI / 2), 0x6bb7ff); bowl.rotation.x = Math.PI; s.add(bowl);
@@ -198,13 +218,15 @@ const heldItems = [];
   const head = mk(new THREE.BoxGeometry(0.05, 0.05, 0.12), 0xffffff); head.position.set(0, 0.11, -0.03); sp.add(head);
   const nozzle = mk(new THREE.CylinderGeometry(0.012, 0.016, 0.04, 8), 0xff7aa8); nozzle.rotation.x = Math.PI / 2; nozzle.position.set(0, 0.115, -0.1); sp.add(nozzle);
   const trig = mk(new THREE.BoxGeometry(0.014, 0.05, 0.02), 0xff7aa8); trig.position.set(0, 0.07, 0.02); sp.add(trig); sp.userData.trig = trig;
-  sp.userData.nozzle = nozzle; sp.rotation.set(0.1, 0.25, 0); sp.scale.setScalar(0.7); heldItems.push(sp);
+  sp.rotation.set(0.1, 0.25, 0); sp.scale.setScalar(0.7); heldItems.push(sp);
   // match-maker heart wand
   const w = new THREE.Group();
   const stick = mk(new THREE.CylinderGeometry(0.01, 0.01, 0.22, 8), 0xf6d35c, 0.3); w.add(stick);
   const sh = new THREE.Shape(); sh.moveTo(0, -0.04); sh.bezierCurveTo(-0.07, 0.02, -0.04, 0.08, 0, 0.04); sh.bezierCurveTo(0.04, 0.08, 0.07, 0.02, 0, -0.04);
   const heart = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: 0.02, bevelEnabled: true, bevelSize: 0.005, bevelThickness: 0.005, bevelSegments: 2 }), new THREE.MeshStandardMaterial({ color: 0xff4f8b, emissive: 0xff2f6b, emissiveIntensity: 0.4, roughness: 0.3 }));
   heart.position.set(0, 0.16, -0.01); w.add(heart); w.userData.heart = heart; w.rotation.set(0.5, 0, 0.1); heldItems.push(w);
+  // litter scoop
+  const sc = makeScoop(); sc.rotation.set(0.35, 0.3, 0); sc.position.set(-0.02, 0, 0); heldItems.push(sc);
 }
 heldItems.forEach((h) => { h.visible = false; held.add(h); });
 function showHeld() { heldItems.forEach((h, i) => (h.visible = i === G.tool)); }
@@ -221,13 +243,12 @@ let spIdx = 0;
 function emitSpray(dt) {
   const n = Math.ceil(dt * 90);
   const dir = new THREE.Vector3(); camera.getWorldDirection(dir);
-  const right = new THREE.Vector3().crossVectors(dir, camera.up).normalize();
   const o = new THREE.Vector3(0.18, -0.12, -0.55).applyMatrix4(camera.matrixWorld);
   for (let i = 0; i < n; i++) {
     const k = spIdx++ % SP_N;
     spPos[k * 3] = o.x; spPos[k * 3 + 1] = o.y; spPos[k * 3 + 2] = o.z;
-    const sp = 7 + Math.random() * 1.5;
-    spVel[k * 3] = (dir.x + rnd(-0.05, 0.05)) * sp; spVel[k * 3 + 1] = (dir.y + rnd(-0.03, 0.06) + 0.05) * sp; spVel[k * 3 + 2] = (dir.z + rnd(-0.05, 0.05)) * sp;
+    const s = 7 + Math.random() * 1.5;
+    spVel[k * 3] = (dir.x + rnd(-0.05, 0.05)) * s; spVel[k * 3 + 1] = (dir.y + rnd(-0.03, 0.06) + 0.05) * s; spVel[k * 3 + 2] = (dir.z + rnd(-0.05, 0.05)) * s;
     spLife[k] = 0.55;
   }
 }
@@ -243,25 +264,26 @@ function updateSpray(dt) {
 
 // ------------------------------------------------------------------ input
 const keys = {};
-let lockFail = false;
+let lockFail = false, mouseDown = false, locked = false;
+const panelOpen = () => !!cardCat || !!paperOpen || !!graveOpen;
 function reqLock() {
   if (lockFail) { locked = true; return; }
   try { const r = canvas.requestPointerLock?.(); if (r && r.catch) r.catch(() => { lockFail = true; locked = true; }); } catch { lockFail = true; locked = true; }
 }
-let mouseDown = false, locked = false;
 addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT') { if (e.key === 'Enter') saveName(); if (e.key === 'Escape') closeCard(); return; }
   keys[e.code] = true;
   if (!G.playing) return;
-  if (e.code >= 'Digit1' && e.code <= 'Digit5') selectTool(+e.code.slice(5) - 1);
+  if (e.code === 'Escape' && panelOpen()) { closePanels(); return; }
+  if (panelOpen()) return;
+  if (e.code >= 'Digit1' && e.code <= 'Digit6') selectTool(+e.code.slice(5) - 1);
   if (e.code === 'KeyE') interact();
   if (e.code === 'KeyM') toggleMap();
-  if (e.code === 'Escape' && cardCat) closeCard();
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
-addEventListener('wheel', (e) => { if (G.playing && locked) selectTool(G.tool + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
+addEventListener('wheel', (e) => { if (G.playing && locked && !panelOpen()) selectTool(G.tool + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
 document.addEventListener('mousemove', (e) => {
-  if (!locked || !G.playing) return;
+  if (!locked || !G.playing || panelOpen()) return;
   if (lockFail && !(e.buttons & 2) && !(e.buttons & 4)) return;
   G.player.yaw -= e.movementX * 0.0022; G.player.pitch = clamp(G.player.pitch - e.movementY * 0.0022, -1.35, 1.35);
 });
@@ -271,7 +293,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (!G.playing || G.paused) return;
   initAudio();
   if (G.map) { mapClick(e); return; }
-  if (cardCat) return;
+  if (panelOpen()) return;
   if (!locked) { reqLock(); return; }
   mouseDown = true; primary(true);
 });
@@ -279,17 +301,14 @@ addEventListener('mouseup', () => { mouseDown = false; });
 document.addEventListener('pointerlockchange', () => {
   if (lockFail) return;
   locked = document.pointerLockElement === canvas;
-  if (!locked && G.playing && !cardCat && !G.map && !G.paused && !G.quitting) pauseGame();
+  if (!locked && G.playing && !panelOpen() && !G.map && !G.paused && !G.quitting) pauseGame();
 });
-function pauseGame() { G.paused = true; mouseDown = false; $('pause').classList.remove('hidden'); purr(false); spray(false); }
+function pauseGame() { G.paused = true; mouseDown = false; $('pause').classList.remove('hidden'); purr(false); spray(false); saveGame(); }
 function resumeGame() { G.paused = false; $('pause').classList.add('hidden'); reqLock(); }
 
 // ------------------------------------------------------------------ targeting
 const ray = { o: new THREE.Vector3(), d: new THREE.Vector3() };
-function aimRay() {
-  const cam = G.map ? mapCam : camera;
-  camera.getWorldPosition(ray.o); camera.getWorldDirection(ray.d);
-}
+function aimRay() { camera.getWorldPosition(ray.o); camera.getWorldDirection(ray.d); }
 function catAlongRay(maxD = 3.4, widen = 0) {
   aimRay();
   let best = null, bt = 1e9;
@@ -303,35 +322,64 @@ function catAlongRay(maxD = 3.4, widen = 0) {
   }
   return best;
 }
+/** distance along the aim ray to a point if the ray passes within r of it, else 0 */
 function nearPoint(p, r, maxD = 3.2) {
   aimRay();
-  const vx = p.x - ray.o.x, vy = (p.y ?? 0.2) - ray.o.y, vz = p.z - ray.o.z;
+  const py = p.y ?? 0.2, vx = p.x - ray.o.x, vy = py - ray.o.y, vz = p.z - ray.o.z;
   const t = vx * ray.d.x + vy * ray.d.y + vz * ray.d.z;
-  if (t < 0.15 || t > maxD) return false;
-  return Math.hypot(ray.o.x + ray.d.x * t - p.x, ray.o.y + ray.d.y * t - (p.y ?? 0.2), ray.o.z + ray.d.z * t - p.z) < r;
+  if (t < 0.15 || t > maxD) return 0;
+  return Math.hypot(ray.o.x + ray.d.x * t - p.x, ray.o.y + ray.d.y * t - py, ray.o.z + ray.d.z * t - p.z) < r ? t : 0;
 }
+function lookedAtDoor() {
+  let best = null, bt = 1e9;
+  for (const [n, d] of Object.entries(G.world.doors)) {
+    const t = nearPoint({ x: d.x, y: 1.1, z: d.z }, 0.75, 2.8);
+    if (t && t < bt) { bt = t; best = n; }
+  }
+  return best;
+}
+function lookedAtPoop() {
+  let best = null, bt = 1e9;
+  for (const p of G.poops.floor) { const t = nearPoint({ x: p.x, y: 0.03, z: p.z }, 0.28, 3.4); if (t && t < bt) { bt = t; best = p; } }
+  return best;
+}
+function lookedAtGrave() {
+  for (const g of G.graves.list) if (nearPoint({ x: g.x, y: 0.35, z: g.z }, 0.4, 3.2)) return g;
+  return null;
+}
+const lookedAtPaper = () => G.papers.top && nearPoint({ x: G.world.paperSpot.x, y: G.papers.topY, z: G.world.paperSpot.z }, 0.35, 3.0);
+const lookedAtTray = () => nearPoint(G.world.tray, 0.42, 3.2);
 
 // ------------------------------------------------------------------ actions
-let petting = null, actCool = 0;
-function primary(down) {
+let petting = null, heldAnim = 0, scoopT = 0;
+function useKibble(c) {
+  if (nearPoint(G.world.bowl, 0.45)) {
+    if (G.bowl.food >= G.bowl.max) toast('The bowl is full 🥣');
+    else if (G.bag <= 0) toast('No kibble left in the bag! It refills each morning — one portion per cat.', 'warn');
+    else { G.bag--; G.bowl.food++; G.world.setBowl(G.bowl.food); pop(500); toast('Bowl topped up 🥣', 'good'); }
+  } else if (c && !c.dead) {
+    if (c.hunger < 8) toast(`${c.name} isn't hungry`);
+    else if (G.bag <= 0) toast('No kibble left in the bag!', 'warn');
+    else { G.bag--; c.hunger = 0; c.hungry = false; c.stress = Math.max(0, c.stress - 3); c.health = Math.min(100, c.health + 8); c.affection = Math.min(100, c.affection + 5); spawnIcon(c, '😋'); pop(600); meow(c.pitch(), 0.3); }
+  }
+}
+function useScoop() {
+  const p = lookedAtPoop();
+  if (p) { G.poops.removeFloor(p); scoopT = 0.7; pop(300); toast('Poop scooped up 💩→🗑️', 'good'); return true; }
+  if (lookedAtTray()) {
+    if (G.poops.removeTray()) { scoopT = 0.7; pop(340); toast(`Litter tray cleaned (${G.poops.tray.length}/${G.poops.max}) ✨`, 'good'); }
+    else toast('The litter tray is already clean ✨');
+    return true;
+  }
+  return false;
+}
+function primary() {
   const c = catAlongRay();
   const tool = G.tool;
   if (tool === 0) return;                     // pat handled in update (hold)
-  if (tool === 1) {
-    if (nearPoint(G.world.bowl, 0.45)) {
-      if (G.bowl.food >= G.bowl.max) toast('The bowl is full 🥣');
-      else if (G.bag <= 0) toast('No kibble left in the bag! It restocks each day.', 'warn');
-      else { G.bag--; G.bowl.food++; G.world.setBowl(G.bowl.food); pop(500); toast('Bowl topped up 🥣', 'good'); }
-    } else if (c) {
-      if (c.dead) return;
-      if (c.hunger < 8) { toast(`${c.name} isn't hungry`); }
-      else if (G.bag <= 0) toast('No kibble left in the bag!', 'warn');
-      else { G.bag--; c.hunger = 0; c.hungry = false; c.stress = Math.max(0, c.stress - 3); c.health = Math.min(100, c.health + 8); c.affection = Math.min(100, c.affection + 5); spawnIcon(c, '😋'); pop(600); meow(c.pitch(), 0.3); }
-    }
-    heldAnim = 1; return;
-  }
+  heldAnim = 1;
+  if (tool === 1) { useKibble(c); return; }
   if (tool === 2) {
-    heldAnim = 1;
     if (!c || c.dead) return;
     if (!c.sick) { toast(`${c.name} isn't sick`); return; }
     c.sick = false; c.health = Math.min(100, c.health + 12); c.stress = Math.max(0, c.stress - 3); c.affection += 3;
@@ -343,83 +391,138 @@ function primary(down) {
     if (!c) { G.matchSel = null; return; }
     if (!G.matchSel) { G.matchSel = c; spawnIcon(c, '💘'); toast(`Picked ${c.name}. Now pick a partner.`); pop(800); }
     else { const a = G.matchSel; G.matchSel = null; breed(a, c); }
+    return;
   }
+  if (tool === 5) { if (!useScoop()) toast('Aim at a poop or the litter tray to scoop'); }
 }
-let heldAnim = 0;
 
+function toggleDoor(n) {
+  const W = G.world, open = !W.doorOpen(n);
+  W.setDoor(n, open); thud(open ? 160 : 120, 0.25);
+  const lbl = n === 'front' ? 'Front door' : 'Back door';
+  if (open && G.isNight) toast(`${lbl} open — at night, cats may slip outside 🌙`, 'warn');
+  else toast(`${lbl} ${open ? 'opened' : 'closed'}`);
+}
 function interact() {
   if (G.map) return;
   const c = catAlongRay(3.6);
   if (c) { openCard(c); return; }
+  const door = lookedAtDoor();
+  if (door) { toggleDoor(door); return; }
+  if (lookedAtPaper()) { openPaper(); return; }
+  const g = lookedAtGrave();
+  if (g) { openGrave(g); return; }
   if (nearPoint(G.world.carrier, 0.6, 3.5)) {
     const alive = G.cats.filter((x) => !x.dead).length;
     if (alive >= 14) { toast('Your home is full! (max 14 cats)', 'warn'); return; }
     const n = addCat({});
-    n.group.visible = true; meow(1.5, 0.5, 0.8); chime();
+    meow(1.5, 0.5, 0.8); chime();
     toast(`You adopted ${n.name}! 🐱`, 'good'); return;
   }
-  if (nearPoint(G.world.bowl, 0.5, 3.5)) { const t = G.tool; G.tool = 1; primary(true); G.tool = t; }
+  if (nearPoint(G.world.bowl, 0.5, 3.5)) { heldAnim = 1; useKibble(null); return; }
+  if (lookedAtTray() || lookedAtPoop()) { heldAnim = 1; useScoop(); }
 }
 
-// ------------------------------------------------------------------ cat card
-let cardCat = null;
-function openCard(c) {
-  cardCat = c; $('card').classList.remove('hidden'); if (locked) document.exitPointerLock();
-  $('card-name').value = c.name; updateCard(true);
-  $('crosshair').classList.add('hidden');
+// ------------------------------------------------------------------ panels: cat card, newspaper, gravestone
+let cardCat = null, paperOpen = null, graveOpen = null;
+function openPanel(id) { $(id).classList.remove('hidden'); if (locked && !lockFail) document.exitPointerLock(); $('crosshair').classList.add('hidden'); mouseDown = false; }
+function closePanelEl(id) {
+  $(id).classList.add('hidden');
+  if (G.playing && !G.map && !panelOpen()) { $('crosshair').classList.remove('hidden'); reqLock(); }
 }
-function closeCard() {
-  if (!cardCat) return;
-  cardCat = null; $('card').classList.add('hidden');
-  if (G.playing && !G.map) { $('crosshair').classList.remove('hidden'); reqLock(); }
-}
+function closePanels() { if (cardCat) closeCard(); if (paperOpen) closePaper(); if (graveOpen) closeGrave(); }
+function openCard(c) { cardCat = c; openPanel('card'); $('card-name').value = c.name; updateCard(); }
+function closeCard() { if (!cardCat) return; cardCat = null; closePanelEl('card'); }
 function saveName() { if (cardCat) { cardCat.setName($('card-name').value); toast(`Name saved: ${cardCat.name} ✏️`, 'good'); pop(800); } }
 $('card-save').onclick = saveName; $('card-close').onclick = closeCard;
-$('card-bury').onclick = () => {
-  if (!cardCat) return; const c = cardCat; closeCard();
-  c.dispose(); G.cats.splice(G.cats.indexOf(c), 1); toast(`${c.name} was laid to rest 🕊️`);
-};
+$('card-bury').onclick = () => { if (cardCat) { const c = cardCat; closeCard(); layToRest(c); } };
 function bar(label, v, max, color) { return `<div class="bar"><label>${label}</label><div><b style="width:${clamp(v / max, 0, 1) * 100}%;background:${color}"></b></div></div>`; }
-function updateCard(first) {
+function kittenNames(c) {
+  return (c.kittenIds ?? []).map((id) => G.cats.find((k) => k.id === id)?.name ?? G.graves.list.find((g) => g.id === id)?.name).filter(Boolean);
+}
+function updateCard() {
   const c = cardCat; if (!c) return;
   $('card-emoji').textContent = c.dead ? '🪦' : c.sex === 'male' ? '😺' : '😸';
-  const coat = COATS[c.coat].label;
-  $('card-sub').textContent = `${c.sex === 'male' ? '♂ Boy' : '♀ Girl'} · ${coat} · ${c.stage} (${ageMonths(c.age)} months)`;
+  $('card-sub').textContent = `${c.sex === 'male' ? '♂ Boy' : '♀ Girl'} · ${COATS[c.coat].label} · ${c.stage} (${ageText(ageMonths(c.age))})`;
   $('card-bars').innerHTML = bar('Health', c.health, 100, '#5cc16e') + bar('Fullness', 36 - c.hunger, 36, '#f0a73a') + bar('Energy', c.energy, 10, '#5aa7ff') + bar('Calm', 12 - c.stress, 12, '#9a7be0') + bar('Love', c.affection, 100, '#ff7aa8');
   const st = [];
   if (c.dead) st.push(`Passed away: ${c.causeOfDeath}`);
   else {
+    if (!c.inside) st.push('🌙 Outside');
     if (c.sick) st.push('🤒 Sick — needs medicine');
     if (c.hungry) st.push('🍖 Hungry');
+    if (c.needPoop) st.push('💩 Needs the litter tray');
     if (c.fighting) st.push('💢 Fighting!');
     if (c.sleeping) st.push('💤 Sleeping');
     if (c.pregnant) st.push(`💗 Expecting (${Math.round(c.pregT / 2 * 100)}%)`);
-    if (c.age > 12 && !st.length) st.push('🧓 Enjoying their golden years');
+    if (c.age > 12 && st.length < 2) st.push('🧓 Enjoying their golden years');
     if (!st.length) st.push('😊 Doing fine');
   }
+  const kids = kittenNames(c);
+  if (kids.length) st.push(`${c.sex === 'female' ? 'Mother' : 'Parent'} of ${kids.join(', ')}`);
   $('card-status').textContent = st.join(' · ');
   $('card-bury').classList.toggle('hidden', !c.dead);
 }
 setInterval(() => cardCat && updateCard(), 300);
 
+const graveCols = [];
+function addGraveCollider(g) { const col = { n: 'grave', x0: g.x - 0.32, x1: g.x + 0.32, z0: g.z - 0.12, z1: g.z + 0.12, cat: true, top: 0.7 }; G.world.info.colliders.push(col); graveCols.push(col); }
+function clearGraveColliders() { const cols = G.world.info.colliders; for (const c of graveCols) { const i = cols.indexOf(c); if (i >= 0) cols.splice(i, 1); } graveCols.length = 0; }
+function layToRest(c) {
+  const rec = { id: c.id, name: c.name, sex: c.sex, months: ageMonths(c.age), cause: c.causeOfDeath || 'old age', day: c.deathDay || G.day, coat: c.coat };
+  if (c.sex === 'female') { const kids = kittenNames(c); if (kids.length) rec.motherOf = kids; }
+  const g = G.graves.add(rec); addGraveCollider(g);
+  c.dispose(); G.cats.splice(G.cats.indexOf(c), 1);
+  toast(`${c.name} was laid to rest in the garden 🕊️ — you can visit from the back door`, 'good');
+  saveGame();
+}
+
+function openGrave(g) {
+  graveOpen = g; openPanel('grave');
+  $('grave-body').innerHTML = `<div class="g-paw">🐾</div><i>In loving memory of</i><h2>${esc(g.name)}</h2>
+    <div>${g.sex === 'male' ? '♂ Boy' : '♀ Girl'} · aged ${ageText(g.months)}</div>
+    <div class="g-cause">Passed from ${esc(g.cause)}</div>
+    ${g.motherOf?.length ? `<div>Mother of ${g.motherOf.map(esc).join(', ')}</div>` : ''}
+    <div class="g-day">Laid to rest on day ${g.day}</div>`;
+}
+function closeGrave() { graveOpen = null; closePanelEl('grave'); }
+$('grave-close').onclick = closeGrave;
+const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+
+function greek(n, w = [40, 100]) { let s = ''; for (let i = 0; i < n; i++) s += `<span style="width:${rnd(w[0], w[1]) | 0}%"></span>`; return s; }
+function openPaper() {
+  const p = G.papers.top; if (!p) return;
+  paperOpen = p; rustle(0.25, 0.5); openPanel('paper');
+  const d = gameDate(G.startDate, p.day);
+  const old = G.day - p.day;
+  $('paper-date').textContent = `${fmtDate(d)} · Day ${p.day}${old > 0 ? ` (${old} day${old > 1 ? 's' : ''} old)` : ''}`;
+  $('paper-head').textContent = headlineFor(p.day);
+  $('paper-cols').innerHTML = `<div class="col"><div class="photo">${['🐈', '🐱', '😺', '🐈‍⬛', '😸'][p.day % 5]}</div>${greek(9)}</div><div class="col">${greek(16)}</div><div class="col">${greek(6)}<div class="sub"></div>${greek(9)}</div>`;
+  $('paper-count').textContent = G.papers.stack.length > 1 ? `${G.papers.stack.length - 1} more on the doorstep` : '';
+}
+function closePaper() { paperOpen = null; closePanelEl('paper'); }
+$('paper-back').onclick = () => { rustle(); closePaper(); };
+$('paper-bin').onclick = () => { G.papers.take(); rustle(0.2, 0.25); toast('Newspaper recycled ♻️'); closePaper(); };
+
 // ------------------------------------------------------------------ map
 function toggleMap() {
   G.map = !G.map;
-  G.world.ceiling.visible = !G.map; G.world.hideInMap.forEach((o) => (o.visible = !G.map));
+  G.world.hideInMap.forEach((o) => (o.visible = !G.map));
+  G.cats.forEach((c) => (c.mapDot.visible = G.map));
   $('crosshair').classList.toggle('hidden', G.map); $('prompt').classList.add('hidden');
-  if (G.map) { if (locked) document.exitPointerLock(); toast('Map: click a cat to see their card. Press M to return.'); playerMarker.visible = true; }
+  if (G.map) { if (locked && !lockFail) document.exitPointerLock(); toast('Map: click a cat to see their card. Press M to return.'); playerMarker.visible = true; }
   else { reqLock(); playerMarker.visible = false; }
 }
 function mapClick(e) {
   const v = new THREE.Vector3((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1, 0).unproject(mapCam);
-  let best = null, bd = 0.9;
+  let best = null, bd = 1.0;
   for (const c of G.cats) { const d = Math.hypot(c.x - v.x, c.z - v.z); if (d < bd) { bd = d; best = c; } }
   if (best) openCard(best);
 }
-const playerMarker = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 4), new THREE.MeshBasicMaterial({ color: 0xff3d7f }));
-playerMarker.visible = false; playerMarker.position.y = 3; scene.add(playerMarker);
+const playerMarker = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.0, 4), new THREE.MeshBasicMaterial({ color: 0xff3d7f }));
+playerMarker.visible = false; playerMarker.position.y = 5; scene.add(playerMarker);
 
-// ------------------------------------------------------------------ main update
+// ------------------------------------------------------------------ time
 function updateTime(dt) {
   G.t += dt;
   const hourAbs = Math.floor(G.t / HOUR);
@@ -427,37 +530,37 @@ function updateTime(dt) {
     const prev = G.hourAbs ?? hourAbs - 1; G.hourAbs = hourAbs;
     for (let h = prev + 1; h <= hourAbs; h++) {
       G.hour = h % 24;
-      if (G.hour === 0) { G.day++; dailyTick(); }
       G.isNight = G.hour < 6 || G.hour >= 21;
+      if (G.hour === 0) { G.day++; }
+      if (G.hour === 6) dailyTick();
+      if (G.hour === 21) toast('🌙 Night falls. Leave a door open and the cats may go out to explore…');
       for (const c of G.cats) c.hourly();
     }
   }
   G.hour = hourAbs % 24;
+  G.isNight = G.hour < 6 || G.hour >= 21;
   const hr = (G.t / HOUR) % 24;
-  // daylight
-  const f = clamp(Math.sin(((hr - 6) / 24) * Math.PI * 2) * 1.6 + 0.35, 0.12, 1);
-  hemi.intensity = 0.35 + 0.85 * f; sun.intensity = 1.2 * f;
-  scene.background.setRGB(0.1 + 0.52 * f, 0.15 + 0.6 * f, 0.3 + 0.55 * f);
-  G.world.lights.forEach((l) => (l.intensity = l.userData.base * (1.15 - 0.45 * f)));
-  scene.environmentIntensity = 0.12 + 0.35 * f;
+  const f = clamp(Math.sin(((hr - 6) / 24) * Math.PI * 2) * 1.6 + 0.35, 0.04, 1);
+  G.world.setDaylight({ hemi, sun, scene, hr, f });
 }
 function dailyTick() {
-  G.bag = Math.min(20, G.bag + 3);
-  if (G.bowl.food < G.bowl.max) { G.bowl.food++; G.world.setBowl(G.bowl.food); }
+  const alive = G.cats.filter((c) => !c.dead).length;
+  G.bag = alive;
+  G.papers.deliver(G.day);
   G.cats.forEach((c) => c.daily());
-  toast(`☀️ Day ${G.day} — the kibble bag was restocked`, 'good');
+  toast(`☀️ Day ${G.day} — kibble bag refilled with ${alive} portion${alive === 1 ? '' : 's'} (one per cat) · 📰 the paper's here`, 'good');
+  saveGame();
 }
 
+// ------------------------------------------------------------------ player
 function movePlayer(dt) {
   const P = G.player;
   const fw = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
   const st = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
   const sp = (keys.ShiftLeft || keys.ShiftRight ? 4.4 : 2.7);
-  const moving = (fw || st) && !cardCat && !G.map;
+  const moving = (fw || st) && !panelOpen() && !G.map;
   if (moving) {
-    const l = Math.hypot(fw, st);
-    const sx = Math.sin(P.yaw), cz = Math.cos(P.yaw);
-    // forward = (-sin yaw, -cos yaw)
+    const l = Math.hypot(fw, st), sx = Math.sin(P.yaw), cz = Math.cos(P.yaw);
     P.pos.x += (-sx * fw + cz * st) / l * sp * dt;
     P.pos.z += (-cz * fw - sx * st) / l * sp * dt;
     G.world.collide(P.pos, 0.3, false);
@@ -466,39 +569,48 @@ function movePlayer(dt) {
   P.eye.set(P.pos.x, 1.55 + (moving ? Math.sin(P.bob) * 0.025 : 0), P.pos.z);
   camera.position.copy(P.eye);
   camera.rotation.set(P.pitch, P.yaw, 0, 'YXZ');
-  playerMarker.position.set(P.pos.x, 3, P.pos.z); playerMarker.rotation.y = P.yaw + Math.PI / 4;
+  playerMarker.position.set(P.pos.x, 5, P.pos.z); playerMarker.rotation.y = P.yaw + Math.PI / 4;
 }
 
 function updateHeld(dt, time) {
-  const h = heldItems[G.tool];
   heldAnim = Math.max(0, heldAnim - dt * 4);
+  scoopT = Math.max(0, scoopT - dt);
   const bob = Math.sin(G.player.bob) * 0.006;
-  held.position.set(0.3, -0.27 + bob + (G.map ? -1 : 0), -0.55 + (G.tool === 0 && petting ? -0.12 + Math.sin(time * 9) * 0.05 : 0));
-  held.rotation.x = heldAnim * 0.4;
-  if (G.tool === 3) {
-    const t = heldItems[3].userData.trig; t.rotation.x = (mouseDown && G.water > 0 ? 0.5 : 0);
-  }
+  const pat = G.tool === 0 && petting;
+  held.position.set(0.3 + (pat ? -0.06 : 0), -0.27 + bob + (G.map ? -1 : 0) + (pat ? -0.04 + Math.sin(time * 9) * 0.02 : 0), -0.55 + (pat ? -0.14 + Math.sin(time * 4.5) * 0.06 : 0));
+  held.rotation.x = heldAnim * 0.4 + (pat ? -0.15 : 0);
+  if (G.tool === 0) hand.userData.setCurl(pat ? 0.3 + Math.sin(time * 9) * 0.18 : 0.12 + Math.sin(time * 1.3) * 0.03, pat ? 0.2 : 0);
+  if (G.tool === 3) heldItems[3].userData.trig.rotation.x = (mouseDown && G.water > 0 ? 0.5 : 0);
   if (G.tool === 4) heldItems[4].userData.heart.rotation.y = time * 2;
+  if (G.tool === 5) heldItems[5].userData.load.visible = scoopT > 0;
 }
 
 function updateTargeting() {
   const prompt = $('prompt'), ch = $('crosshair');
-  if (G.map || cardCat || G.paused) { prompt.classList.add('hidden'); return; }
+  if (G.map || panelOpen() || G.paused) { prompt.classList.add('hidden'); return; }
   const c = catAlongRay(3.6);
-  let msg = '', on = false;
+  let msg = '';
   if (c) {
-    on = true;
     const tag = `${c.name}${c.dead ? ' 🪦' : ''}`;
     if (c.dead) msg = `<b>${tag}</b> · [E] open card to lay to rest`;
     else if (G.tool === 0) msg = `Hold click to pat <b>${tag}</b> · [E] details & rename`;
     else if (G.tool === 1) msg = c.hunger >= 8 ? `Click to hand-feed <b>${tag}</b>` : `${tag} isn't hungry`;
     else if (G.tool === 2) msg = c.sick ? `Click to give <b>${tag}</b> medicine` : `${tag} isn't sick · [E] details`;
     else if (G.tool === 3) msg = c.fighting ? `Spray <b>${tag}</b> to stop the fight!` : `Hold click to spray (cats don't like it)`;
-    else msg = G.matchSel ? (G.matchSel === c ? `Pick a partner` : `Click to pair <b>${G.matchSel.name}</b> with <b>${tag}</b>`) : `Click to choose <b>${tag}</b> ${c.sex === 'male' ? '♂' : '♀'}`;
-  } else if (nearPoint(G.world.bowl, 0.5, 3.5)) { on = true; msg = G.tool === 1 ? `Click to fill the bowl (${G.bowl.food}/${G.bowl.max}) · bag ${G.bag}` : `[E] fill the food bowl (${G.bowl.food}/${G.bowl.max})`; }
-  else if (nearPoint(G.world.carrier, 0.6, 3.5)) { on = true; msg = '[E] Adopt a new cat 🐱'; }
+    else if (G.tool === 4) msg = G.matchSel ? (G.matchSel === c ? `Pick a partner` : `Click to pair <b>${G.matchSel.name}</b> with <b>${tag}</b>`) : `Click to choose <b>${tag}</b> ${c.sex === 'male' ? '♂' : '♀'}`;
+    else msg = `<b>${tag}</b> · [E] details`;
+  } else {
+    const door = lookedAtDoor(), g = lookedAtGrave(), poop = lookedAtPoop();
+    if (door) msg = `[E] ${G.world.doorOpen(door) ? 'Close' : 'Open'} the ${door} door`;
+    else if (poop) msg = G.tool === 5 ? 'Click to scoop the poop 💩' : '💩 Poop! Use the scoop (6) or [E]';
+    else if (lookedAtPaper()) msg = `[E] Pick up the newspaper 📰${G.papers.stack.length > 1 ? ` (${G.papers.stack.length} stacked)` : ''}`;
+    else if (g) msg = `🪦 <b>${esc(g.name)}</b> · [E] read the gravestone`;
+    else if (nearPoint(G.world.bowl, 0.5, 3.5)) msg = G.tool === 1 ? `Click to fill the bowl (${G.bowl.food}/${G.bowl.max}) · bag ${G.bag}` : `[E] fill the food bowl (${G.bowl.food}/${G.bowl.max})`;
+    else if (lookedAtTray()) msg = `Litter tray ${G.poops.tray.length}/${G.poops.max} · ${G.tool === 5 ? 'click' : '[E]'} to scoop`;
+    else if (nearPoint(G.world.carrier, 0.6, 3.5)) msg = '[E] Adopt a new cat 🐱';
+  }
   prompt.innerHTML = msg; prompt.classList.toggle('hidden', !msg);
-  ch.classList.toggle('on', on);
+  ch.classList.toggle('on', !!msg);
 }
 
 let alertT = 0;
@@ -511,9 +623,10 @@ function updateAlerts(dt) {
     else if (c.sick) list.push([c, '🤒', 'is sick', 'bad']);
     else if (c.hungry) list.push([c, '🍖', 'is hungry', 'warn']);
     else if (c.health < 40) list.push([c, '🩹', 'is unwell', 'warn']);
-    else if (c.age > 14 && c.age < 15) {}
+    else if (!c.inside) list.push([c, '🌙', 'is outside', '']);
   }
   const box = $('alerts'); box.innerHTML = '';
+  if (G.poops.trayFull) { const d = document.createElement('div'); d.className = 'alert warn'; d.textContent = '💩 Litter tray is full'; box.appendChild(d); }
   list.slice(0, 7).forEach(([c, ic, txt, k]) => {
     const d = document.createElement('div'); d.className = 'alert ' + k; d.textContent = `${ic} ${c.name} ${txt}`;
     d.onclick = () => openCard(c); box.appendChild(d);
@@ -527,20 +640,22 @@ function updateHud() {
   G.cats.forEach((c) => { if (!c.dead) G.stats.oldest = Math.max(G.stats.oldest, c.age); });
   $('catcount').textContent = `🐱 ${alive}`;
   $('food').textContent = `🥣 Bowl ${G.bowl.food}/${G.bowl.max} · Bag ${G.bag}`;
+  $('litter').textContent = `💩 Tray ${G.poops.tray.length}/${G.poops.max}${G.poops.floor.length ? ` · ${G.poops.floor.length} on floor` : ''}`;
   $('water').textContent = `💧 ${Math.round(G.water)}%`;
 }
 
-let lastT = performance.now(), time = 0, sprayHitT = 0;
+// ------------------------------------------------------------------ main loop
+let lastT = performance.now(), sprayHitT = 0, saveT = 20;
 function frame(now) {
-  const dt = Math.min((now - lastT) / 1000, 0.05); lastT = now; time += dt;
+  const dt = Math.min((now - lastT) / 1000, 0.05); lastT = now;
   if (G.world) {
     if (G.playing && !G.paused) {
+      G.time += dt;
       updateTime(dt);
       movePlayer(dt);
-      // tools holding
+      G.world.updateDoors(dt);
       petting = null;
-      const wantPurr = [];
-      if (locked && mouseDown && !cardCat && !G.map) {
+      if (locked && mouseDown && !panelOpen() && !G.map) {
         if (G.tool === 0) {
           const c = catAlongRay(3.0);
           if (c && !c.dead) { c.pat(dt); petting = c; }
@@ -550,7 +665,7 @@ function frame(now) {
           const c = catAlongRay(4.2, 0.12);
           if (c && !c.dead && sprayHitT <= 0) {
             sprayHitT = 0.5;
-            if (c.fighting) { const n = c.name, p = c.partner; endFight(c, true); toast(`Fight broken up! 💦`, 'good'); chime(); }
+            if (c.fighting) { endFight(c, true); toast('Fight broken up! 💦', 'good'); chime(); }
             else { c.scare(3, G.player.pos.x, G.player.pos.z); c.affection = Math.max(0, c.affection - 6); c.stress += 2; spawnIcon(c, '💦'); meow(c.pitch() * 1.4, 0.4, 0.6); }
           }
         } else spray(false);
@@ -558,56 +673,121 @@ function frame(now) {
       if (!(G.tool === 3 && mouseDown)) spray(false);
       purr(!!petting);
       for (const c of G.cats) c.update(dt);
-      updateFloaters(dt); updateSpray(dt); updateHeld(dt, time);
+      G.birds.update(dt, G);
+      G.traffic.update(dt, G);
+      G.poops.update(G.time);
+      updateFloaters(dt); updateSpray(dt); updateHeld(dt, G.time);
       updateTargeting(); updateAlerts(dt); updateHud();
+      saveT -= dt; if (saveT <= 0) { saveT = 20; saveGame(); }
     }
-    const cam = G.map ? mapCam : camera;
-    renderer.render(scene, cam);
+    renderer.render(scene, G.map ? mapCam : camera);
   }
   requestAnimationFrame(frame);
 }
+
+// ------------------------------------------------------------------ save / load
+function saveGame() {
+  if (!G.playing || !G.world) return;
+  const P = G.player;
+  const data = {
+    v: 1, savedAt: Date.now(), t: G.t, day: G.day, bowl: G.bowl.food, bag: G.bag, water: G.water, stats: G.stats, startDate: G.startDate,
+    player: { x: +P.pos.x.toFixed(2), z: +P.pos.z.toFixed(2), yaw: +P.yaw.toFixed(3), pitch: +P.pitch.toFixed(3) },
+    doors: { front: G.world.doorOpen('front'), back: G.world.doorOpen('back') },
+    cats: G.cats.map((c) => c.toJSON()), nextId: getNextId(),
+    poops: G.poops.toJSON(), papers: G.papers.toJSON(), graves: G.graves.toJSON(),
+  };
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) { console.warn('save failed', e); }
+}
+function readSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s?.v === 1 ? s : null; } catch { return null; } }
+addEventListener('pagehide', saveGame);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveGame(); });
 
 // ------------------------------------------------------------------ boot / menus
 async function boot() {
   await loadCatTemplate();
   G.world = await loadWorld(scene);
+  G.poops = new Poops(scene, G.world);
+  G.papers = new Papers(scene, G.world.paperSpot);
+  G.graves = new Graves(scene, G.world.graveSlots);
+  G.birds = new Birds(scene, G.world.birdbath);
+  G.traffic = new Traffic(scene, G.world.road);
   G.world.setBowl(G.bowl.food);
   selectTool(0);
-  window.__G = G; // debug hook
+  updateTime(0);
+  window.__G = G; G.debug = { hand, openCard, layToRest, openPaper, openGrave, saveGame }; // debug hook
+  refreshMenu();
   requestAnimationFrame(frame);
 }
-function startGame() {
+function refreshMenu() {
+  const s = readSave();
+  $('btn-continue').classList.toggle('hidden', !s);
+  $('btn-play').textContent = s ? 'New game' : 'Play';
+  $('btn-play').classList.toggle('primary', !s);
+  if (s) $('save-info').textContent = `Saved game: day ${s.day} · ${s.cats.filter((c) => !c.dead).length} cats · ${new Date(s.savedAt).toLocaleString()}`;
+  $('save-info').classList.toggle('hidden', !s);
+}
+function resetWorld() {
+  G.cats.forEach((c) => c.dispose()); G.cats = [];
+  for (const p of G.world.perches) p.occ = null;
+  G.poops.clear(); G.papers.clear(); G.graves.clear(); clearGraveColliders(); G.birds.clear(); G.traffic.clear();
+  floaters.forEach((f) => scene.remove(f.s)); floaters.length = 0;
+}
+function startGame(save = null) {
   initAudio();
   $('menu').classList.add('hidden'); $('gameover').classList.add('hidden');
   ['hud', 'alerts', 'crosshair', 'toolbar'].forEach((i) => $(i).classList.remove('hidden'));
-  G.cats.forEach((c) => c.dispose()); G.cats = [];
-  Object.assign(G.stats, { adopted: 0, born: 0, died: 0, high: 0, oldest: 0 });
-  Object.assign(G, { bowl: { food: 3, max: 5 }, bag: 6, t: 8 * HOUR, hourAbs: undefined, day: 1, water: 100, paused: false, map: false, quitting: false });
-  G.world.setBowl(3); G.world.ceiling.visible = true;
-  const s = G.world.spawn;
-  G.player.pos.set(s.x, 0, s.z); G.player.yaw = Math.PI * 0; G.player.pitch = -0.05;
-  G.playing = true;
-  const a = addCat({ x: 0, z: 2.0, sex: 'female', age: 6 }), b = addCat({ x: -2, z: 1.5, sex: 'male', age: 5 });
-  a.age = 6; b.age = 5; G.stats.adopted = 2;
-  toast('Welcome home! Say hi to your cats 🐱 — press E on a cat to name it', 'good');
+  resetWorld();
+  Object.assign(G, { paused: false, map: false, quitting: false, hourAbs: undefined, time: 0 });
+  G.world.hideInMap.forEach((o) => (o.visible = true));
+  const W = G.world;
+  if (save) {
+    Object.assign(G.stats, save.stats);
+    Object.assign(G, { t: save.t, day: save.day, bag: save.bag, water: save.water ?? 100, startDate: save.startDate ?? new Date().toISOString() });
+    G.bowl = { food: save.bowl, max: 5 };
+    G.hourAbs = Math.floor(G.t / HOUR);
+    setNextId(save.nextId ?? 1);
+    for (const d of save.cats) G.cats.push(Cat.restore(G, d));
+    G.poops.load(save.poops); G.papers.load(save.papers); G.graves.load(save.graves);
+    G.graves.list.forEach(addGraveCollider);
+    W.setDoor('front', !!save.doors?.front); W.setDoor('back', !!save.doors?.back);
+    G.player.pos.set(save.player.x, 0, save.player.z); G.player.yaw = save.player.yaw; G.player.pitch = save.player.pitch;
+    G.playing = true;
+    toast(`Welcome back! Day ${G.day} 🐾`, 'good');
+  } else {
+    Object.assign(G.stats, { adopted: 0, born: 0, died: 0, high: 0, oldest: 0 });
+    Object.assign(G, { bowl: { food: 3, max: 5 }, bag: 2, t: 8 * HOUR, day: 1, water: 100, startDate: new Date().toISOString() });
+    W.setDoor('front', false); W.setDoor('back', false);
+    const s = W.spawn;
+    G.player.pos.set(s.x, 0, s.z); G.player.yaw = s.yaw; G.player.pitch = -0.05;
+    G.playing = true;
+    const a = addCat({ x: -1.5, z: 2.6, sex: 'female', age: 6, silent: true }), b = addCat({ x: 0.5, z: 2.0, sex: 'male', age: 5, silent: true });
+    a.age = 6; b.age = 5; G.stats.adopted = 2;
+    G.papers.deliver(1);
+    toast('Welcome home! Say hi to your cats 🐱 — press E on a cat to name it', 'good');
+    saveGame();
+  }
+  G.world.setBowl(G.bowl.food);
+  updateTime(0);
   reqLock();
 }
 function endGame() {
+  saveGame();
   G.quitting = true; G.playing = false; G.paused = false; purr(false); spray(false);
   if (document.pointerLockElement) document.exitPointerLock();
   ['hud', 'alerts', 'crosshair', 'toolbar', 'prompt'].forEach((i) => $(i).classList.add('hidden'));
-  closeCard(); $('card').classList.add('hidden'); $('pause').classList.add('hidden');
+  closePanels(); $('pause').classList.add('hidden');
   const s = G.stats, score = s.oldest * 2 + s.high * 5 + s.born * 2 - s.died * 3;
   const rating = score < 10 ? 'Kitten Sitter' : score < 30 ? 'Cat Friend' : score < 60 ? 'Cat Whisperer' : 'Cat Legend';
-  $('stats').innerHTML = `🏆 Rating: <b>${rating}</b><br>🐱 Most cats at once: ${s.high}<br>🧓 Oldest cat: ${(s.oldest).toFixed(1)} days (~${ageMonths(s.oldest)} months)<br>📦 Cats adopted: ${s.adopted}<br>🍼 Kittens born: ${s.born}<br>🪦 Cats lost: ${s.died}<br>📅 Days played: ${G.day}`;
+  $('stats').innerHTML = `🏆 Rating: <b>${rating}</b><br>🐱 Most cats at once: ${s.high}<br>🧓 Oldest cat: ${(s.oldest).toFixed(1)} days (~${ageText(ageMonths(s.oldest))})<br>📦 Cats adopted: ${s.adopted}<br>🍼 Kittens born: ${s.born}<br>🪦 Cats lost: ${s.died}<br>📅 Days played: ${G.day}<br><small>Your game is saved — pick “Continue” to carry on.</small>`;
   $('gameover').classList.remove('hidden');
 }
-$('btn-play').onclick = startGame;
+$('btn-play').onclick = () => { if (readSave() && !confirm('Start a new game? Your saved game will be replaced.')) return; localStorage.removeItem(SAVE_KEY); startGame(); };
+$('btn-continue').onclick = () => { const s = readSave(); if (s) startGame(s); };
 $('btn-how').onclick = () => { $('how').classList.remove('hidden'); $('menu-main').classList.add('hidden'); };
 $('btn-back').onclick = () => { $('how').classList.add('hidden'); $('menu-main').classList.remove('hidden'); };
 $('btn-resume').onclick = resumeGame;
 $('btn-quit').onclick = endGame;
-$('btn-again').onclick = () => { $('gameover').classList.add('hidden'); $('menu').classList.remove('hidden'); };
+$('btn-again').onclick = () => { $('gameover').classList.add('hidden'); $('menu').classList.remove('hidden'); refreshMenu(); };
 let snd = true; $('btn-sound').onclick = () => { snd = !snd; setSound(snd); $('btn-sound').textContent = 'Sound: ' + (snd ? 'on' : 'off'); };
 
 boot().catch((e) => { console.error(e); document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;top:0;background:#fff;color:#c00;z-index:99">${e.stack}</pre>`); });
