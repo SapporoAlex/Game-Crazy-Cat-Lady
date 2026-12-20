@@ -37,6 +37,7 @@ Two people can look after the same house, each in their own browser, on any devi
 
 **Limits**
 - Most home and mobile networks connect directly. Strict networks (some offices, schools and mobile carriers, roughly **1 connection in 10**) block direct peer-to-peer links. These players see "Couldn't find game…" or "Couldn't connect" unless a **TURN relay** is configured. To add one, put its address in `TURN_SERVERS` at the top of `src/net.js`, for example `[{ urls: 'turn:turn.example.com:3478', username: '…', credential: '…' }]`, using a TURN provider's free tier or your own [coturn](https://github.com/coturn/coturn) server.
+- The players meet through the public relays listed in `RELAYS` at the top of `src/net.js` (checked to be working in December 2026). Free relays sometimes shut down; if co-op stops finding games, swap out the dead ones.
 - Co-op needs an internet connection and a secure page (https, or localhost while developing).
 - Browsers slow down hidden tabs, so the host should keep the game on screen. If the host switches away, the house stops for both players.
 - To try it alone, open the invite link in a second tab or window.

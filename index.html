@@ -15,6 +15,10 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Crazy Cat Lady">
 <link rel="stylesheet" href="./src/style.css">
+<script>
+  // Chrome and Edge say "this page can be installed" only once, and it can come before the game's code has loaded: keep it for the Install button
+  addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); window.__installEvt = e; });
+</script>
 <!-- Lets the unbundled source run as-is (e.g. GitHub Pages serving the branch). Vite ignores this and bundles its own copy. -->
 <script type="importmap">
 { "imports": {
@@ -77,7 +81,7 @@
       <button id="btn-coop">👫 Play together</button>
       <button id="btn-how">How to play</button>
       <button id="btn-install" class="hidden">⬇️ Install app</button>
-      <p id="ios-install" class="tiny hidden">To install on iPhone or iPad: tap Share, then <b>Add to Home Screen</b>.</p>
+      <p id="install-help" class="tiny hidden"></p>
       <p id="save-info" class="tiny hidden"></p>
     </div>
     <div id="coop" class="hidden">

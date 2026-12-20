@@ -9,6 +9,15 @@
 export const TURN_SERVERS = [];
 
 const APP_ID = 'github.com/SapporoAlex/Game-Crazy-Cat-Lady';
+
+// The public Nostr relays the two players meet on. Free relays come and go, so instead of the library's own
+// pick (5 out of its list, some of which have shut down) this is a list that was checked: on 20 Dec 2026 two
+// separate browsers found each other through each one in 2-4 s. Both players need at least one in common,
+// so more is safer. If co-op stops finding games, re-check these and swap out any that are down.
+export const RELAYS = [
+  'wss://relay.primal.net', 'wss://nos.lol', 'wss://relay.snort.social', 'wss://nostr.mom', 'wss://offchain.pub',
+  'wss://relay.nostr.net', 'wss://yabu.me', 'wss://fanfares.nostr1.com', 'wss://relay.mostro.network', 'wss://nostr.azzamo.net',
+];
 const CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';   // no 0/O, 1/I/L
 const ROOM_PARAM = 'room';
 
@@ -49,6 +58,7 @@ export async function openRoom(role, code, handlers = {}) {
     password: 'cat-' + code,   // encrypts the handshake, so only people with the code can join
     identity: 'none',          // fresh id per tab, so two tabs of one browser count as two players
     maxUsers: 2,
+    relayConfig: { urls: RELAYS },
   };
   if (TURN_SERVERS.length) config.turnConfig = TURN_SERVERS;
   const room = joinRoom(config, 'catowner3d-' + code);

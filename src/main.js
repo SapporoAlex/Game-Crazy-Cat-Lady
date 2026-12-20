@@ -1296,13 +1296,19 @@ async function joinGame(code) {
   showMenuPart('joining');
   $('joining-text').textContent = `Looking for game ${code}…`;
   let gaveUp = false;
-  const giveUp = setTimeout(() => { gaveUp = true; if (!G.playing) { leaveRoom(); backToCoopMenu(`Couldn't find game ${code}. Check the code — or the host may have closed it, or one of your networks blocks peer-to-peer connections.`); } }, 25000);
+  const giveUp = setTimeout(() => { gaveUp = true; if (!G.playing) { leaveRoom(); backToCoopMenu(`Couldn't join game ${code}. Check the code and that the host still has the game open. If it still fails, one of your networks (often mobile data, or a school or office network) may block direct connections between players: try both on the same Wi-Fi, or another network.`); } }, 25000);
   try {
     G.net = await openRoom('guest', code, {
       onMsg: guestMsg,
       onJoin: () => { $('joining-text').textContent = 'Found it! Saying hello…'; G.net.send({ t: 'hello', name: playerName() }); },
       onLeave: () => endGuest('The host left the game.'),
-      onError: (e) => console.warn('co-op', e),
+      onError: (e) => {
+        console.warn('co-op', e);
+        if (e.code === 'peer-connect-failed' && !G.playing) {   // found the host, but the direct link between the two networks failed
+          clearTimeout(G.net?.giveUp); leaveRoom();
+          backToCoopMenu(`Found game ${code}, but couldn't connect to it. One of your networks (often mobile data, or a school or office network) blocks direct connections between players. Try both on the same Wi-Fi, or another network.`);
+        }
+      },
     });
     G.net.giveUp = giveUp;
   } catch (e) { clearTimeout(giveUp); console.error(e); backToCoopMenu('Couldn\'t start co-op — are you online?'); }
@@ -1511,16 +1517,34 @@ let snd = true; $('btn-sound').onclick = () => { snd = !snd; setSound(snd); $('b
 boot().catch((e) => { console.error(e); document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;top:0;background:#fff;color:#c00;z-index:99">${e.stack}</pre>`); });
 
 // ------------------------------------------------------------------ installable app
-let installEvt = null;
-addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('btn-install').classList.remove('hidden'); });
-addEventListener('appinstalled', () => { installEvt = null; $('btn-install').classList.add('hidden'); toast('Installed! Find Crazy Cat Lady on your home screen 🐾', 'good'); });
-$('btn-install').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('btn-install').classList.add('hidden'); };
-{
-  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-  const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
-  if (ios && !standalone) $('ios-install').classList.remove('hidden');
+// The Install button shows unless the game is already running as an installed app. Chrome and Edge (desktop and
+// Android) open their own install dialog; other browsers get short instructions for their own menu.
+let installEvt = window.__installEvt ?? null;
+const runningInstalled = () => matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone === true;
+function installHelp() {
+  const ua = navigator.userAgent;
+  const ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (ios) return 'On iPhone or iPad: tap <b>Share</b> (the square with an arrow), then <b>Add to Home Screen</b>.';
+  if (/Android/.test(ua)) return /Firefox/.test(ua) ? 'In Firefox: open the <b>⋮</b> menu, then <b>Install</b> (or <b>Add to Home screen</b>).' : 'Open the browser\'s <b>⋮</b> menu, then <b>Install app</b> or <b>Add to Home screen</b>.';
+  if (/Edg\//.test(ua)) return 'In Edge: open the <b>…</b> menu → <b>Apps</b> → <b>Install this site as an app</b>. Already installed? Open it from your Start menu.';
+  if (/Firefox/.test(ua)) return 'Firefox on computers can\'t install web apps. Open the game in Chrome or Edge to install it.';
+  if (/Safari/.test(ua) && !/Chrome|Chromium/.test(ua)) return 'In Safari on a Mac: <b>File</b> → <b>Add to Dock</b>.';
+  return 'Click the <b>install icon</b> at the right end of the address bar, or open the <b>⋮</b> menu → <b>Cast, save and share</b> → <b>Install page as app</b>. Already installed? Open it from your apps.';
 }
+function refreshInstall() { $('btn-install').classList.toggle('hidden', runningInstalled()); }
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; });
+addEventListener('appinstalled', () => { installEvt = null; $('install-help').classList.add('hidden'); toast('Installed! Find Crazy Cat Lady on your home screen 🐾', 'good'); });
+$('btn-install').onclick = async () => {
+  if (installEvt) {
+    const e = installEvt; installEvt = null;
+    e.prompt(); await e.userChoice.catch(() => {});
+    return;
+  }
+  const h = $('install-help'); h.innerHTML = installHelp(); h.classList.toggle('hidden');
+};
+refreshInstall();
 // the service worker isn't used by the dev server (it would get in the way of hot reload)
 if ('serviceWorker' in navigator && !(import.meta.env && import.meta.env.DEV)) {
-  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+  const reg = () => navigator.serviceWorker.register('./sw.js').catch((e) => console.warn('service worker', e));
+  if (document.readyState === 'complete') reg(); else addEventListener('load', reg);
 }
