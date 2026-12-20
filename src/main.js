@@ -183,6 +183,44 @@ function breed(a, b) {
   toast(`${a.name} and ${b.name} are getting to know each other 💞`, 'good');
   return true;
 }
+// pink halo around every cat that could pair with the one picked by the Matchmaker
+const glowTex = (() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d'), gr = g.createRadialGradient(64, 64, 8, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.5, 'rgba(255,255,255,0.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(cv);
+})();
+const ringTex = (() => {
+  const cv = document.createElement('canvas'); cv.width = cv.height = 128;
+  const g = cv.getContext('2d'), gr = g.createRadialGradient(64, 64, 30, 64, 64, 62);
+  gr.addColorStop(0, 'rgba(255,92,170,0)'); gr.addColorStop(0.55, 'rgba(255,92,170,0.95)'); gr.addColorStop(1, 'rgba(255,92,170,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  return new THREE.CanvasTexture(cv);
+})();
+const glows = [];   // pooled halo + floor ring pairs, handed out each frame
+function updateMatchGlow(time) {
+  const a = G.tool === 4 && G.playing ? G.matchSel : null;
+  if (a && (a.dead || !G.cats.includes(a))) G.matchSel = null;
+  let n = 0;
+  if (a) for (const c of G.cats) {
+    if (c === a || canBreed(a, c) || !c.group.visible) continue;
+    if (!glows[n]) {
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff5fae, transparent: true, depthWrite: false }));
+      const ring = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: ringTex, transparent: true, depthWrite: false }));
+      ring.rotation.x = -Math.PI / 2; halo.renderOrder = 0; ring.renderOrder = 1;
+      G.scene.add(halo, ring); glows[n] = { halo, ring };
+    }
+    const { halo, ring } = glows[n++], k = Math.sin(time * 4 + c.id);
+    // halo sits just behind the cat as seen from the camera, so the cat stays crisp in front of it
+    const dx = c.x - camera.position.x, dz = c.z - camera.position.z, d = Math.hypot(dx, dz) || 1;
+    halo.position.set(c.x + dx / d * 0.3, c.y + 0.24, c.z + dz / d * 0.3);
+    halo.scale.setScalar(1.05 + k * 0.08); halo.material.opacity = 0.6 + k * 0.15;
+    ring.position.set(c.x, c.y + 0.02, c.z); ring.scale.setScalar(0.85 + k * 0.06); ring.material.opacity = 0.85;
+    halo.visible = ring.visible = true;
+  }
+  for (let i = n; i < glows.length; i++) glows[i].halo.visible = glows[i].ring.visible = false;
+}
 function finishLove(f, m) {
   for (const x of [f, m]) { x.love = null; x.loveT = 0; x.act = 'idle'; x.actT = 3; x.idlePose = 'loaf'; }
   if (Math.random() < 0.9) f.conceive(m); else toast(`${f.name} and ${m.name} aren't quite ready yet. Try again later.`, 'warn');
@@ -543,7 +581,11 @@ function primary() {
   }
   if (tool === 4) {
     if (!c) { G.matchSel = null; return; }
-    if (!G.matchSel) { G.matchSel = c; spawnIcon(c, '💘'); toast(`Picked ${c.name}. Now pick a partner.`); pop(800); }
+    if (!G.matchSel) {
+      G.matchSel = c; spawnIcon(c, '💘'); pop(800);
+      const n = G.cats.filter((o) => o !== c && !canBreed(c, o)).length;
+      toast(n ? `Picked ${c.name}. Now pick a partner — ${n === 1 ? 'the glowing cat is' : `the ${n} glowing cats are`} a match 💗` : `Picked ${c.name}, but no cat can pair with them right now`, n ? '' : 'warn');
+    }
     else { const a = G.matchSel; G.matchSel = null; breed(a, c); }
     return;
   }
@@ -856,7 +898,7 @@ function frame(now) {
         G.tv.update(dt, P, room === 'liv'); }
       G.poops.update(G.time);
       updateFloaters(dt); updateSpray(dt); updateHeld(dt, G.time);
-      updateTargeting(); updateAlerts(dt); updateHud();
+      updateTargeting(); updateAlerts(dt); updateHud(); updateMatchGlow(G.time);
       touchUI.show(!panelOpen());
       saveT -= dt; if (saveT <= 0) { saveT = 20; saveGame(); }
     }
@@ -957,25 +999,35 @@ function startGame(save = null) {
   updateTime(0);
   reqLock();
 }
-function endGame() {
+function statsHTML() {
+  const s = G.stats, score = s.oldest * 2 + s.high * 5 + s.born * 2 - s.died * 3;
+  const rating = score < 10 ? 'Kitten Sitter' : score < 30 ? 'Cat Friend' : score < 60 ? 'Cat Whisperer' : 'Cat Legend';
+  const alive = G.cats.filter((c) => !c.dead).length;
+  return `🏆 Rating: <b>${rating}</b><br>🐱 Cats now: ${alive} · most at once: ${s.high}<br>🧓 Oldest cat: ${(s.oldest).toFixed(1)} days (~${ageText(ageMonths(s.oldest))})<br>📦 Cats adopted: ${s.adopted}<br>🍼 Kittens born: ${s.born}<br>🪦 Cats lost: ${s.died}<br>📅 Days played: ${G.day}`;
+}
+/** stats from the pause menu: the game stays paused underneath */
+function showStats() {
+  $('stats').innerHTML = statsHTML();
+  $('pause').classList.add('hidden'); $('gameover').classList.remove('hidden');
+}
+/** save, leave the house and go back to the title screen (Continue picks up from here) */
+function saveAndQuit() {
   saveGame();
-  G.quitting = true; G.playing = false; G.paused = false; purr(false); spray(false); G.tv?.mute();
+  G.quitting = true; G.playing = false; G.paused = false; G.matchSel = null; purr(false); spray(false); G.tv?.mute();
   if (document.pointerLockElement) document.exitPointerLock();
   ['hud', 'alerts', 'crosshair', 'toolbar', 'prompt'].forEach((i) => $(i).classList.add('hidden'));
   touchUI.show(false);
-  closePanels(); $('pause').classList.add('hidden');
-  const s = G.stats, score = s.oldest * 2 + s.high * 5 + s.born * 2 - s.died * 3;
-  const rating = score < 10 ? 'Kitten Sitter' : score < 30 ? 'Cat Friend' : score < 60 ? 'Cat Whisperer' : 'Cat Legend';
-  $('stats').innerHTML = `🏆 Rating: <b>${rating}</b><br>🐱 Most cats at once: ${s.high}<br>🧓 Oldest cat: ${(s.oldest).toFixed(1)} days (~${ageText(ageMonths(s.oldest))})<br>📦 Cats adopted: ${s.adopted}<br>🍼 Kittens born: ${s.born}<br>🪦 Cats lost: ${s.died}<br>📅 Days played: ${G.day}<br><small>Your game is saved — pick “Continue” to carry on.</small>`;
-  $('gameover').classList.remove('hidden');
+  closePanels(); $('pause').classList.add('hidden'); $('gameover').classList.add('hidden');
+  $('menu').classList.remove('hidden'); refreshMenu();
 }
 $('btn-play').onclick = () => { if (readSave() && !confirm('Start a new game? Your saved game will be replaced.')) return; localStorage.removeItem(SAVE_KEY); startGame(); };
 $('btn-continue').onclick = () => { const s = readSave(); if (s) startGame(s); };
 $('btn-how').onclick = () => { $('how').classList.remove('hidden'); $('menu-main').classList.add('hidden'); };
 $('btn-back').onclick = () => { $('how').classList.add('hidden'); $('menu-main').classList.remove('hidden'); };
 $('btn-resume').onclick = resumeGame;
-$('btn-quit').onclick = endGame;
-$('btn-again').onclick = () => { $('gameover').classList.add('hidden'); $('menu').classList.remove('hidden'); refreshMenu(); };
+$('btn-quit').onclick = saveAndQuit;
+$('btn-stats').onclick = showStats;
+$('btn-again').onclick = () => { $('gameover').classList.add('hidden'); $('pause').classList.remove('hidden'); };
 let snd = true; $('btn-sound').onclick = () => { snd = !snd; setSound(snd); $('btn-sound').textContent = 'Sound: ' + (snd ? 'on' : 'off'); };
 
 boot().catch((e) => { console.error(e); document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;top:0;background:#fff;color:#c00;z-index:99">${e.stack}</pre>`); });
