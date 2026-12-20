@@ -1,4 +1,4 @@
-// Cat Owner 3D service worker: makes the game installable and lets it start offline.
+// Crazy Cat Lady service worker: makes the game installable and lets it start offline.
 // Network first (so updates show up straight away), falling back to the last copy it saw.
 // Videos are left alone: they stream with range requests and are too big to keep.
 const CACHE = 'catowner3d-v1';

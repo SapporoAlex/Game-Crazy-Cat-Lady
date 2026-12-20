@@ -12,6 +12,8 @@ import { makeHand, makeScoop } from './hand.js';
 import { Poops, Papers, Graves, headlineFor, gameDate, fmtDate, ageText } from './props.js';
 import { Birds } from './birds.js';
 import { Traffic } from './traffic.js';
+import { openRoom, newRoomCode, cleanCode, inviteLink, roomFromURL, clearRoomFromURL } from './net.js';
+import { nameTex } from './cat.js';
 
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -54,11 +56,21 @@ const G = {
   bowl: { food: 3, max: 5 }, bag: 2, hour: 8, day: 1, t: 8 * HOUR, isNight: false, time: 0,
   player: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, eye: new THREE.Vector3(), bob: 0 },
   playing: false, paused: false, map: false, tool: 0, water: 100, matchSel: null, startDate: new Date().toISOString(),
-  seat: null, lapCat: null, carried: null, tvSpot, watchingTV, putDownCat,
+  seat: null, lapCat: null, carried: null, tvSpot, watchingTV, putDownCat: putDownCatFor,
+  net: null, others: [],   // co-op: the open room, and the other player (see the co-op section)
   toast, chime, spawnIcon, dust, randomPoint, takeFood, startFight, endFight, finishLove, addCat, startPlay, canGoOut, canStayOut,
 };
 
+// co-op state (the rest is in the co-op section)
+const isHost = () => G.net?.role === 'host';
+const isGuest = () => G.net?.role === 'guest';
+let remoteCtx = null;   // set while the host carries out one of the guest's actions
+let worldTick = false;  // set while the house itself is ticking (cats, the clock): its news goes to both players
+let netFx = [];         // floating emoji to show the guest, sent with the next snapshot
+
 function toast(msg, kind = '') {
+  if (remoteCtx) { G.net?.send({ t: 'toast', msg, kind }); return; }   // the guest did this: tell them, not me
+  if (worldTick && isHost()) G.net.send({ t: 'toast', msg, kind });     // news from the house: both players hear it
   if (touchUI?.on) msg = touchText(msg);
   const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = msg;
   $('toasts').appendChild(d);
@@ -69,11 +81,13 @@ function toast(msg, kind = '') {
 // floating emoji
 const floaters = [];
 function spawnIcon(cat, ch, size = 0.2) {
+  if (isHost()) netFx.push(['i', cat.id, ch, size]);
   const s = makeIcon(ch, size);
   s.position.set(cat.x + rnd(-0.1, 0.1), cat.y + 0.5 * cat.size + 0.2, cat.z + rnd(-0.1, 0.1));
   scene.add(s); floaters.push({ s, vy: 0.5 + Math.random() * 0.3, life: 1.4, t: 0 });
 }
 function dust(x, z) {
+  if (isHost()) netFx.push(['d', +x.toFixed(2), +z.toFixed(2)]);
   for (let i = 0; i < 3; i++) {
     const s = makeIcon(Math.random() < 0.3 ? '💥' : '💨', 0.34);
     s.position.set(x + rnd(-0.18, 0.18), 0.2 + rnd(0, 0.2), z + rnd(-0.18, 0.18));
@@ -355,13 +369,22 @@ function goFullscreen() {
   try { const r = (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' }); r?.then?.(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } catch {}
 }
 
-function pauseGame() { G.paused = true; mouseDown = false; $('pause').classList.remove('hidden'); purr(false); spray(false); G.tv?.mute(); saveGame(); }
-function resumeGame() { G.paused = false; $('pause').classList.add('hidden'); reqLock(); }
+function pauseGame() {
+  $('btn-quit').textContent = isGuest() ? 'Leave game' : G.net ? 'End co-op & see stats' : 'Quit & see stats';
+  G.paused = true; mouseDown = false; $('pause').classList.remove('hidden'); purr(false); spray(false); G.tv?.mute(); saveGame(); }
+function resumeGame() {
+  G.paused = false; $('pause').classList.add('hidden'); $('pause-title').textContent = 'Paused'; $('btn-resume').textContent = 'Resume';
+  initAudio(); reqLock();
+}
 
 // ------------------------------------------------------------------ targeting
 const ray = { o: new THREE.Vector3(), d: new THREE.Vector3() };
-function aimRay() { camera.getWorldPosition(ray.o); camera.getWorldDirection(ray.d); }
+function aimRay() {
+  if (remoteCtx) { ray.o.copy(remoteCtx.R.eye); ray.d.copy(remoteCtx.R.dir); return; }   // aiming with the guest's eyes
+  camera.getWorldPosition(ray.o); camera.getWorldDirection(ray.d);
+}
 function catAlongRay(maxD = 3.4, widen = 0) {
+  if (remoteCtx && remoteCtx.hint !== undefined) return remoteCtx.hint;   // the guest saw which cat they aimed at
   aimRay();
   let best = null, bt = 1e9;
   for (const c of G.cats) {
@@ -420,6 +443,7 @@ function lookedAtSeat() {
 
 // ------------------------------------------------------------------ picking up cats (one at a time)
 function pickUpCat(c) {
+  if (isGuest()) { sendAct({ a: 'pick', cat: c.id }); return; }
   if (c.dead) return;
   if (c.fighting || c.act === 'fight' || c.stress > 12 || c.scaredT > 0) {
     hiss(0.3, 0.4); spawnIcon(c, '💢'); c.affection = Math.max(0, c.affection - 1);
@@ -428,15 +452,18 @@ function pickUpCat(c) {
   if (c.jump || c.love || c.act === 'poop' || c.act === 'eat') { toast(`${c.name} is busy`); return; }
   if (G.lapCat === c) G.lapCat = null;
   c.releasePerch(); c.endPlay?.(); c.path = []; c.tvAt = null;
-  c.act = 'carried'; c.carryT = 0;
+  c.act = 'carried'; c.carryT = 0; c.carrier = G.player;
   G.carried = c;
-  meow(c.pitch() * 1.1, 0.25, 0.6); held.visible = false;
+  meow(c.pitch() * 1.1, 0.25, 0.6); if (!remoteCtx) held.visible = false;
   toast(`You pick up ${c.name} 🐱 · look down to see them · [Q] put down`);
 }
 /** set the carried cat down where you're looking: on furniture if you aim at a cat spot, otherwise on the floor */
+function putDownCatFor(wriggled, who) { return who?.remote ? asRemote(who, () => putDownCat(wriggled)) : putDownCat(wriggled); }
 function putDownCat(wriggled = false) {
+  if (isGuest()) { sendAct({ a: 'drop' }); return; }
   const c = G.carried;
-  G.carried = null; held.visible = true;
+  G.carried = null; if (!remoteCtx) held.visible = true;
+  if (c) c.carrier = null;
   if (!c || c.act !== 'carried') return;
   const W = G.world, P = G.player.pos, inside = W.inHouse(P.x, P.z);
   c.carryT = 0;
@@ -532,6 +559,12 @@ function primary() {
   const tool = G.tool;
   if (tool === 0) return;                     // pat handled in update (hold)
   heldAnim = 1;
+  if (isGuest()) {                            // the host decides what happens; keep my matchmaker pick in step for the prompts
+    if (tool === 3) return;
+    if (tool === 4) G.matchSel = !c || G.matchSel ? null : c;
+    sendAct({ a: 'use', tool, cat: c?.id ?? 0 });
+    return;
+  }
   if (tool === 1) { useKibble(c); return; }
   if (tool === 2) {
     if (!c || c.dead) return;
@@ -557,26 +590,28 @@ function toggleDoor(n) {
   if (open && G.isNight) toast(`${lbl} open — at night, cats may slip outside 🌙`, 'warn');
   else toast(`${lbl} ${open ? 'opened' : 'closed'}`);
 }
+function adoptCat() {
+  const alive = G.cats.filter((x) => !x.dead).length;
+  if (alive >= 14) { toast('Your home is full! (max 14 cats)', 'warn'); return; }
+  const n = addCat({});
+  meow(1.5, 0.5, 0.8); chime();
+  toast(`You adopted ${n.name}! 🐱`, 'good');
+}
+function pressTV() { G.tv.press(); toast(G.tv.on ? `📺 ${G.tv.channel.name}${G.tv.channel.nature ? ' — the cats love this one' : ''}` : '📺 TV off'); }
 function interact() {
   if (G.map) return;
   let c = catAlongRay(3.6);
   if (c && G.seat && lookedAtTV()) c = null;   // sitting and aiming at the TV: E is the remote (click still pats cats)
   if (c) { openCard(c); return; }
   const door = lookedAtDoor();
-  if (door) { toggleDoor(door); return; }
+  if (door) { if (isGuest()) sendAct({ a: 'door', n: door }); else toggleDoor(door); return; }
   if (lookedAtPaper()) { openPaper(); return; }
   const g = lookedAtGrave();
   if (g) { openGrave(g); return; }
-  if (nearPoint(G.world.carrier, 0.6, 3.5)) {
-    const alive = G.cats.filter((x) => !x.dead).length;
-    if (alive >= 14) { toast('Your home is full! (max 14 cats)', 'warn'); return; }
-    const n = addCat({});
-    meow(1.5, 0.5, 0.8); chime();
-    toast(`You adopted ${n.name}! 🐱`, 'good'); return;
-  }
-  if (nearPoint(G.world.bowl, 0.5, 3.5)) { heldAnim = 1; useKibble(null); return; }
-  if (lookedAtTray() || lookedAtPoop()) { heldAnim = 1; useScoop(); return; }
-  if (lookedAtTV()) { G.tv.press(); toast(G.tv.on ? `📺 ${G.tv.channel.name}${G.tv.channel.nature ? ' — the cats love this one' : ''}` : '📺 TV off'); return; }
+  if (nearPoint(G.world.carrier, 0.6, 3.5)) { if (isGuest()) sendAct({ a: 'adopt' }); else adoptCat(); return; }
+  if (nearPoint(G.world.bowl, 0.5, 3.5)) { heldAnim = 1; if (isGuest()) sendAct({ a: 'bowl' }); else useKibble(null); return; }
+  if (lookedAtTray() || lookedAtPoop()) { heldAnim = 1; if (isGuest()) sendAct({ a: 'scoop' }); else useScoop(); return; }
+  if (lookedAtTV()) { if (isGuest()) sendAct({ a: 'tv' }); else pressTV(); return; }
   const f = lookedAtFrame();
   if (f) { pickPhoto(f); return; }
   const st = lookedAtSeat();
@@ -594,7 +629,7 @@ function closePanelEl(id) {
 function closePanels() { if (cardCat) closeCard(); if (paperOpen) closePaper(); if (graveOpen) closeGrave(); }
 function openCard(c) { cardCat = c; openPanel('card'); $('card-name').value = c.name; updateCard(); }
 function closeCard() { if (!cardCat) return; cardCat = null; closePanelEl('card'); }
-function saveName() { if (cardCat) { cardCat.setName($('card-name').value); toast(`Name saved: ${cardCat.name} ✏️`, 'good'); pop(800); } }
+function saveName() { if (cardCat) { cardCat.setName($('card-name').value); if (isGuest()) sendAct({ a: 'rename', cat: cardCat.id, name: cardCat.name }); toast(`Name saved: ${cardCat.name} ✏️`, 'good'); pop(800); } }
 $('card-save').onclick = saveName; $('card-close').onclick = closeCard;
 $('card-bury').onclick = () => { if (cardCat) { const c = cardCat; closeCard(); layToRest(c); } };
 function bar(label, v, max, color) { return `<div class="bar"><label>${label}</label><div><b style="width:${clamp(v / max, 0, 1) * 100}%;background:${color}"></b></div></div>`; }
@@ -630,6 +665,7 @@ const graveCols = [];
 function addGraveCollider(g) { const col = { n: 'grave', x0: g.x - 0.15, x1: g.x + 0.15, z0: g.z - 0.07, z1: g.z + 0.07, cat: true, top: 0.2 }; G.world.info.colliders.push(col); graveCols.push(col); }
 function clearGraveColliders() { const cols = G.world.info.colliders; for (const c of graveCols) { const i = cols.indexOf(c); if (i >= 0) cols.splice(i, 1); } graveCols.length = 0; }
 function layToRest(c) {
+  if (isGuest()) { sendAct({ a: 'bury', cat: c.id }); return; }
   const rec = { id: c.id, name: c.name, sex: c.sex, months: ageMonths(c.age), cause: c.causeOfDeath || 'old age', day: c.deathDay || G.day, coat: c.coat };
   if (c.sex === 'female') { const kids = kittenNames(c); if (kids.length) rec.motherOf = kids; }
   const g = G.graves.add(rec); addGraveCollider(g);
@@ -663,7 +699,7 @@ function openPaper() {
 }
 function closePaper() { paperOpen = null; closePanelEl('paper'); }
 $('paper-back').onclick = () => { rustle(); closePaper(); };
-$('paper-bin').onclick = () => { G.papers.take(); rustle(0.2, 0.25); toast('Newspaper recycled ♻️'); closePaper(); };
+$('paper-bin').onclick = () => { if (isGuest()) sendAct({ a: 'paper' }); G.papers.take(); rustle(0.2, 0.25); toast('Newspaper recycled ♻️'); closePaper(); };
 
 // ------------------------------------------------------------------ map
 function toggleMap() {
@@ -824,33 +860,45 @@ let lastT = performance.now(), sprayHitT = 0, saveT = 20;
 function frame(now) {
   const dt = Math.min((now - lastT) / 1000, 0.05); lastT = now;
   if (G.world) {
+    const guest = isGuest();
     if (G.playing && !G.paused) {
       G.time += dt;
-      updateTime(dt);
+      if (guest) guestTime(dt);
+      else { worldTick = true; updateTime(dt); worldTick = false; }
       movePlayer(dt);
       G.world.updateDoors(dt);
       petting = null;
+      let sprayCat = null;
       if (locked && mouseDown && !panelOpen() && !G.map) {
         if (G.tool === 0) {
           const c = catAlongRay(3.0);
-          if (c && !c.dead) { c.pat(dt); petting = c; }
+          if (c && !c.dead) { if (!guest) c.pat(dt); petting = c; }   // a guest's pats are sent to the host
         } else if (G.tool === 3 && G.water > 0) {
           emitSpray(dt); G.water = Math.max(0, G.water - 22 * dt); spray(true);
           sprayHitT -= dt;
           const c = catAlongRay(4.2, 0.12);
-          if (c && !c.dead && sprayHitT <= 0) {
-            sprayHitT = 0.5;
-            if (c.fighting) { endFight(c, true); toast('Fight broken up! 💦', 'good'); chime(); }
-            else { c.scare(3, G.player.pos.x, G.player.pos.z); c.affection = Math.max(0, c.affection - 6); c.stress += 2; spawnIcon(c, '💦'); meow(c.pitch() * 1.4, 0.4, 0.6); }
-          }
+          if (c && !c.dead) sprayCat = c;
+          if (c && !c.dead && sprayHitT <= 0 && !guest) { sprayHitT = 0.5; sprayHit(c); }
         } else spray(false);
       } else { spray(false); G.water = Math.min(100, G.water + 6 * dt); }
       if (!(G.tool === 3 && mouseDown)) spray(false);
       purr(!!petting);
-      for (const c of G.cats) c.update(dt);
+      if (guest) {
+        for (const c of G.cats) c.puppet(dt);
+        G.carried = G.cats.find((c) => c.cb === 'g' && c.act === 'carried') ?? null;   // the host put a cat in my arms
+        held.visible = !G.carried;
+        guestSend(dt, petting, sprayCat);
+      } else {
+        worldTick = true;
+        for (const c of G.cats) c.update(dt);
+        worldTick = false;
+        hostRemoteHolds(dt);
+      }
       if (G.carried && G.carried.act !== 'carried') { G.carried = null; held.visible = true; }   // died, sprayed...
+      worldTick = !guest;
       G.birds.update(dt, G);
       G.traffic.update(dt, G);
+      worldTick = false;
       { const P = G.player.pos, L = G.world.laptop, room = G.world.roomAt(P.x, P.z);
         G.laptop.update(dt, room === 'bed' && Math.hypot(P.x - L.x, P.z - L.z) < 7);
         G.tv.update(dt, P, room === 'liv'); }
@@ -860,23 +908,345 @@ function frame(now) {
       touchUI.show(!panelOpen());
       saveT -= dt; if (saveT <= 0) { saveT = 20; saveGame(); }
     }
+    if (G.others.length) updateAvatars(dt);
+    if (isHost()) hostSend(dt);
     renderer.render(scene, G.map ? mapCam : camera);
   }
   requestAnimationFrame(frame);
 }
 
+// ------------------------------------------------------------------ co-op (two players, peer to peer: see net.js)
+// The host runs the house as usual and sends snapshots; the guest runs no cat AI, sends what they do, and never saves.
+const NAME_KEY = 'catowner3d.name';
+let netT = 0, netSlowT = 0, netPoseT = 0, lastSlow = {};
+const playerName = () => ($('coop-name').value.trim() || localStorage.getItem(NAME_KEY) || 'Player').slice(0, 14);
+
+/** run fn as if the guest (R) were the one playing: their aim, tool, arms and matchmaker pick */
+function asRemote(R, fn, hint) {
+  const saved = { player: G.player, carried: G.carried, tool: G.tool, matchSel: G.matchSel, seat: G.seat };
+  remoteCtx = { R, hint };
+  Object.assign(G, { player: R, carried: R.carried, tool: R.tool, matchSel: R.matchSel, seat: null });
+  try { return fn(); } finally {
+    R.carried = G.carried; R.matchSel = G.matchSel;
+    Object.assign(G, saved); remoteCtx = null;
+  }
+}
+
+// ---- the other player's body: a simple figure with a name tag
+function makeAvatar(name, color) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.2, 0.75, 4, 12), new THREE.MeshStandardMaterial({ color, roughness: 0.7 }));
+  body.position.y = 0.78; g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.15, 18, 12), new THREE.MeshStandardMaterial({ color: 0xf2c9a8, roughness: 0.8 }));
+  head.position.y = 1.52; g.add(head);
+  const eyes = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.035, 0.02), new THREE.MeshBasicMaterial({ color: 0x2a1f33 }));
+  eyes.position.set(0, 1.55, -0.14); g.add(eyes);   // facing -z, like the camera
+  const tag = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTex(name), transparent: true, depthWrite: false, depthTest: false }));
+  tag.scale.set(0.64, 0.16, 1); tag.position.y = 1.95; tag.renderOrder = 21; g.add(tag);
+  scene.add(g);
+  return { g, head, dispose() { scene.remove(g); } };
+}
+/** someone else in the house: on the host it's the guest (with arms, a tool, a matchmaker pick); on the guest it's the host */
+function makeOther(name, remote) {
+  const P = {
+    remote, name, pos: new THREE.Vector3(), eye: new THREE.Vector3(0, 1.55, 0), dir: new THREE.Vector3(0, 0, -1), yaw: 0, pitch: 0,
+    tool: 0, carried: null, matchSel: null, pat: 0, spray: 0, sprayHitT: 0, avatar: makeAvatar(name, remote ? 0x6bb7ff : 0xff7aa8), seen: false,
+  };
+  return P;
+}
+function setPose(P, p) {
+  const [x, ey, z, yaw, pitch] = p;
+  P.pos.set(x, 0, z); P.eye.set(x, ey, z); P.yaw = yaw; P.pitch = pitch;
+  P.dir.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+}
+const myPose = () => { const P = G.player; return [+P.pos.x.toFixed(3), +P.eye.y.toFixed(3), +P.pos.z.toFixed(3), +P.yaw.toFixed(3), +P.pitch.toFixed(3)]; };
+function updateAvatars(dt) {
+  for (const P of G.others) {
+    const g = P.avatar.g, k = P.seen ? Math.min(1, dt * 12) : 1; P.seen = true;
+    g.position.x += (P.pos.x - g.position.x) * k; g.position.z += (P.pos.z - g.position.z) * k;
+    g.position.y += (P.eye.y - 1.55 - g.position.y) * k;   // sits down with them
+    let da = P.yaw - g.rotation.y; while (da > Math.PI) da -= 6.283; while (da < -Math.PI) da += 6.283;
+    g.rotation.y += da * k; P.avatar.head.rotation.x = P.pitch * 0.6;
+    g.visible = !G.map;
+  }
+}
+function removeOthers() {
+  for (const P of G.others) {
+    P.avatar.dispose();
+    const c = P.carried;   // the guest had a cat in their arms: set it down where they stood
+    if (c && c.act === 'carried' && c.carrier === P) { c.carrier = null; c.x = P.pos.x; c.z = P.pos.z; c.y = 0; c.prev = { x: c.x, z: c.z }; c.act = 'idle'; c.idlePose = 'sit'; c.actT = 2; }
+  }
+  G.others = [];
+}
+
+// ---- guest -> host
+function sendAct(m) { G.net?.send({ t: 'act', p: myPose(), ...m }); }
+
+function hostMsg(m) {
+  let R = G.others[0];
+  if (m.t === 'hello') {
+    if (!R) { R = makeOther(String(m.name || 'Friend').slice(0, 14), true); G.others.push(R); }
+    G.net.send({ t: 'init', name: playerName(), state: gameData() });
+    lastSlow = {};
+    toast(`${R.name} joined your home! 👋`, 'good'); chime();
+    coopStatus(`✅ ${R.name} is here`);
+    return;
+  }
+  if (!R) return;
+  if (m.t === 'pose') { setPose(R, m.p); R.tool = m.tool; R.pat = m.pat; R.spray = m.spray; return; }
+  if (m.t === 'bye') { guestLeft(); return; }
+  if (m.t !== 'act' || !G.playing) return;
+  if (m.p) setPose(R, m.p);
+  const cat = m.cat ? G.cats.find((c) => c.id === m.cat) ?? null : null;
+  const hint = 'cat' in m ? cat : undefined;
+  switch (m.a) {
+    case 'use': R.tool = m.tool; asRemote(R, primary, hint); break;
+    case 'door': if (G.world.doors[m.n]) asRemote(R, () => toggleDoor(m.n)); break;
+    case 'adopt': asRemote(R, adoptCat); break;
+    case 'bowl': asRemote(R, () => useKibble(null), null); break;
+    case 'scoop': asRemote(R, useScoop); break;
+    case 'tv': asRemote(R, pressTV); break;
+    case 'pick': if (cat && !R.carried && cat.act !== 'carried') asRemote(R, () => pickUpCat(cat)); break;
+    case 'drop': if (R.carried) asRemote(R, () => putDownCat()); break;
+    case 'rename': if (cat) cat.setName(String(m.name ?? '')); break;
+    case 'bury': if (cat?.dead) asRemote(R, () => layToRest(cat)); break;
+    case 'paper': if (G.papers.top) G.papers.take(); break;
+  }
+  netSlowT = 0;   // show the result straight away
+}
+/** host, every frame: the guest's held-down actions (patting, spraying) */
+function hostRemoteHolds(dt) {
+  for (const R of G.others) {
+    if (R.carried && R.carried.act !== 'carried') R.carried = null;
+    if (R.pat) { const c = G.cats.find((x) => x.id === R.pat); if (c && !c.dead && Math.hypot(c.x - R.pos.x, c.z - R.pos.z) < 3.5) c.pat(dt); }
+    R.sprayHitT -= dt;
+    if (R.spray && R.sprayHitT <= 0) {
+      const c = G.cats.find((x) => x.id === R.spray);
+      if (c && !c.dead && Math.hypot(c.x - R.pos.x, c.z - R.pos.z) < 5) { R.sprayHitT = 0.5; asRemote(R, () => sprayHit(c)); }
+    }
+  }
+}
+function sprayHit(c) {
+  if (c.fighting) { endFight(c, true); toast('Fight broken up! 💦', 'good'); chime(); }
+  else { c.scare(3, G.player.pos.x, G.player.pos.z); c.affection = Math.max(0, c.affection - 6); c.stress += 2; spawnIcon(c, '💦'); meow(c.pitch() * 1.4, 0.4, 0.6); }
+}
+/** host: snapshots ~10 times a second (the slower-changing parts twice a second) */
+function hostSend(dt) {
+  if (!G.net.connected || !G.others.length) { netFx = []; return; }
+  netT -= dt; netSlowT -= dt;
+  if (netT > 0) return;
+  netT = 0.1;
+  G.net.send({
+    t: 'snap', time: +G.t.toFixed(2), day: G.day, paused: G.paused || !G.playing, bowl: G.bowl.food, bag: G.bag,
+    doors: [G.world.doorOpen('front'), G.world.doorOpen('back')], tv: [G.tv.on, G.tv.ch], hp: myPose(),
+    cats: G.cats.map((c) => c.netFast()), fx: netFx,
+  });
+  netFx = [];
+  if (netSlowT <= 0) {
+    netSlowT = 0.5;
+    G.net.send({ t: 'slow', cats: G.cats.map((c) => c.toJSON()), poops: G.poops.toJSON(), papers: G.papers.toJSON(), graves: G.graves.toJSON(), stats: G.stats });
+  }
+}
+function guestLeft() {
+  const n = G.others[0]?.name ?? 'Your friend';
+  removeOthers();
+  if (G.playing) toast(`${n} left — you carry on 🏠`, 'warn');
+  coopStatus(`⏳ ${n} left · waiting for a friend…`);
+}
+
+// ---- host -> guest
+function guestMsg(m) {
+  if (m.t === 'init') { startGuest(m); return; }
+  if (m.t === 'bye') { endGuest('The host has closed their game.'); return; }
+  if (!G.playing) return;
+  if (m.t === 'toast') toast(m.msg, m.kind);
+  else if (m.t === 'snap') applySnap(m);
+  else if (m.t === 'slow') applySlow(m);
+}
+function applySnap(m) {
+  if (Math.abs(G.t - m.time) > 1.5) G.t = m.time; else G.t += (m.time - G.t) * 0.3;
+  G.day = m.day;
+  if (m.paused !== G.hostPaused) { G.hostPaused = m.paused; if (m.paused) toast(`${G.others[0]?.name ?? 'The host'} paused the game ⏸`); }
+  if (m.bowl !== G.bowl.food) { G.bowl.food = m.bowl; G.world.setBowl(m.bowl); }
+  G.bag = m.bag;
+  ['front', 'back'].forEach((n, i) => { if (G.world.doorOpen(n) !== m.doors[i]) G.world.setDoor(n, m.doors[i]); });
+  const [on, ch] = m.tv;
+  if (on !== G.tv.on || (on && ch !== G.tv.ch)) {
+    if (!on) G.tv.setPower(false);
+    else { G.tv.ch = Math.min(ch, G.tv.channels.length - 1); if (G.tv.on) { G.tv.staticT = 0.5; G.tv.startVideo(); } else G.tv.setPower(true); }
+  }
+  if (G.others[0]) setPose(G.others[0], m.hp);
+  for (const a of m.cats) G.cats.find((c) => c.id === a[0])?.applyFast(a);
+  for (const f of m.fx ?? []) {
+    if (f[0] === 'i') { const c = G.cats.find((x) => x.id === f[1]); if (c) spawnIcon(c, f[2], f[3]); }
+    else if (f[0] === 'd') dust(f[1], f[2]);
+  }
+}
+function applySlow(m) {
+  const ids = new Set(m.cats.map((d) => d.id));
+  for (const c of [...G.cats]) {
+    if (ids.has(c.id)) continue;
+    if (cardCat === c) closeCard();
+    if (G.matchSel === c) G.matchSel = null;
+    c.dispose(); G.cats.splice(G.cats.indexOf(c), 1);
+  }
+  for (const d of m.cats) {
+    const c = G.cats.find((x) => x.id === d.id);
+    if (c) c.applySaved(d);
+    else { const n = Cat.restore(G, d); n.mapDot.visible = G.map; G.cats.push(n); }
+  }
+  Object.assign(G.stats, m.stats);
+  const same = (k, v) => { const j = JSON.stringify(v); if (lastSlow[k] === j) return true; lastSlow[k] = j; return false; };
+  if (!same('poops', m.poops)) G.poops.load(m.poops);
+  if (!same('papers', m.papers)) { G.papers.load(m.papers); if (paperOpen && !G.papers.top) closePaper(); }
+  if (!same('graves', m.graves)) { G.graves.load(m.graves); clearGraveColliders(); G.graves.list.forEach(addGraveCollider); }
+}
+/** guest, every frame: send where I am and what I'm holding down (~15 times a second) */
+function guestSend(dt, petting, sprayCat) {
+  netPoseT -= dt;
+  if (netPoseT > 0 || !G.net.connected) return;
+  netPoseT = 1 / 15;
+  G.net.send({ t: 'pose', p: myPose(), tool: G.tool, pat: petting?.id ?? 0, spray: sprayCat?.id ?? 0 });
+}
+function guestTime(dt) {
+  if (!G.hostPaused) G.t += dt;
+  G.hour = Math.floor(G.t / HOUR) % 24;
+  G.isNight = G.hour < 6 || G.hour >= 21;
+  const hr = (G.t / HOUR) % 24;
+  G.world.setDaylight({ hemi, sun, scene, hr, f: clamp(Math.sin(((hr - 6) / 24) * Math.PI * 2) * 1.6 + 0.35, 0.04, 1) });
+}
+
+// ---- starting, leaving, status
+function coopStatus(text) {
+  $('coop-status').textContent = text;
+  $('pause-coop-status').textContent = text;
+  $('coop-chip').classList.toggle('hidden', !G.net);
+}
+function showInvite() {
+  const code = G.net.code, link = inviteLink(code);
+  $('coop-chip-code').textContent = code;
+  $('pause-coop').classList.remove('hidden');
+  $('invite-link').value = link; $('invite-code').textContent = code;
+  $('invite-row').classList.toggle('hidden', !isHost());
+}
+async function shareInvite() {
+  if (!isHost()) return;
+  const url = inviteLink(G.net.code);
+  if (touchUI?.on && navigator.share) { try { await navigator.share({ title: 'Crazy Cat Lady', text: 'Come and look after the cats with me! 🐱', url }); return; } catch (e) { if (e?.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(url); toast('Invite link copied — send it to a friend 🔗', 'good'); }
+  catch { $('invite-link').select(); toast('Select the link and copy it', 'warn'); }
+}
+async function hostGame() {
+  localStorage.setItem(NAME_KEY, playerName());
+  const s = readSave();
+  if (G.net) await leaveRoom();
+  startGame(s, { lock: false });
+  const code = newRoomCode();
+  try {
+    G.net = await openRoom('host', code, {
+      onMsg: hostMsg,
+      onJoin: () => coopStatus('🤝 Connecting…'),
+      onLeave: guestLeft,
+      onError: (e) => { console.warn('co-op', e); if (e.code === 'peer-connect-failed') coopStatus('⚠️ Couldn\'t connect to your friend (their network may need a TURN relay)'); },
+    });
+  } catch (e) {
+    console.error(e); toast('Co-op needs an internet connection — playing alone for now', 'bad'); return;
+  }
+  showInvite();
+  coopStatus('⏳ Waiting for a friend…');
+  pauseGame();   // the pause screen shows the invite link, with the mouse free to copy it
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+async function joinGame(code) {
+  code = cleanCode(code);
+  if (!code) { $('coop-msg').textContent = 'Type the code your friend sent you.'; return; }
+  localStorage.setItem(NAME_KEY, playerName());
+  if (G.net) await leaveRoom();
+  showMenuPart('joining');
+  $('joining-text').textContent = `Looking for game ${code}…`;
+  let gaveUp = false;
+  const giveUp = setTimeout(() => { gaveUp = true; if (!G.playing) { leaveRoom(); backToCoopMenu(`Couldn't find game ${code}. Check the code — or the host may have closed it, or one of your networks blocks peer-to-peer connections.`); } }, 25000);
+  try {
+    G.net = await openRoom('guest', code, {
+      onMsg: guestMsg,
+      onJoin: () => { $('joining-text').textContent = 'Found it! Saying hello…'; G.net.send({ t: 'hello', name: playerName() }); },
+      onLeave: () => endGuest('The host left the game.'),
+      onError: (e) => console.warn('co-op', e),
+    });
+    G.net.giveUp = giveUp;
+  } catch (e) { clearTimeout(giveUp); console.error(e); backToCoopMenu('Couldn\'t start co-op — are you online?'); }
+  if (gaveUp) leaveRoom();
+}
+function startGuest(m) {
+  clearTimeout(G.net.giveUp);
+  if (G.playing) return;
+  const host = makeOther(String(m.name || 'Host').slice(0, 14), false);
+  startGame(m.state, { guest: true });
+  G.others = [host]; G.hostPaused = false; lastSlow = {};
+  showInvite();
+  coopStatus(`✅ At ${host.name}'s home`);
+  toast(`You're at ${host.name}'s home! Everything you do happens in their game 🐾`, 'good');
+  // waiting for a click (pointer lock and sound both need one)
+  pauseGame(); $('pause-title').textContent = `Joined ${host.name}'s game`; $('btn-resume').textContent = 'Start playing';
+}
+async function leaveRoom() {
+  const n = G.net; if (!n) return;
+  G.net = null;
+  n.send({ t: 'bye' });
+  clearTimeout(n.giveUp);
+  await new Promise((r) => setTimeout(r, 150));   // let the goodbye go out
+  n.close();
+  removeOthers();
+  $('coop-chip').classList.add('hidden'); $('pause-coop').classList.add('hidden');
+}
+/** guest: back to the menu (host left, or I left). My own save was never touched. */
+function endGuest(msg) {
+  if (!isGuest()) return;
+  const wasPlaying = G.playing;
+  leaveRoom();
+  clearRoomFromURL();
+  if (wasPlaying) {
+    G.quitting = true; G.playing = false; G.paused = false; purr(false); spray(false); G.tv?.mute();
+    if (document.pointerLockElement) document.exitPointerLock();
+    ['hud', 'alerts', 'crosshair', 'toolbar', 'prompt'].forEach((i) => $(i).classList.add('hidden'));
+    touchUI.show(false); closePanels(); $('pause').classList.add('hidden');
+    resetWorld();
+  }
+  backToCoopMenu(msg);
+}
+function showMenuPart(part) {
+  $('menu').classList.remove('hidden');
+  for (const id of ['menu-main', 'how', 'coop', 'joining']) $(id).classList.toggle('hidden', id !== part);
+}
+function backToCoopMenu(msg = '') {
+  refreshMenu(); showMenuPart('coop');
+  $('coop-msg').textContent = msg;
+}
+$('btn-coop').onclick = () => { showMenuPart('coop'); $('coop-msg').textContent = ''; };
+$('coop-back').onclick = () => showMenuPart('menu-main');
+$('btn-host').onclick = hostGame;
+$('btn-join').onclick = () => joinGame($('coop-code').value);
+$('coop-code').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinGame($('coop-code').value); });
+$('joining-cancel').onclick = () => { leaveRoom(); clearRoomFromURL(); backToCoopMenu(''); };
+$('invite-copy').onclick = shareInvite;
+$('coop-chip').onclick = shareInvite;
+$('coop-name').value = localStorage.getItem(NAME_KEY) || '';
+addEventListener('pagehide', () => G.net?.send({ t: 'bye' }));
+
 // ------------------------------------------------------------------ save / load
 function saveGame() {
-  if (!G.playing || !G.world) return;
+  if (!G.playing || !G.world || isGuest()) return;   // a co-op guest never touches their own save
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(gameData())); } catch (e) { console.warn('save failed', e); }
+}
+function gameData() {
   const P = G.player;
-  const data = {
+  return {
     v: 1, savedAt: Date.now(), hr: G.t / HOUR, day: G.day, bowl: G.bowl.food, bag: G.bag, water: G.water, stats: G.stats, startDate: G.startDate,
     player: { x: +P.pos.x.toFixed(2), z: +P.pos.z.toFixed(2), yaw: +P.yaw.toFixed(3), pitch: +P.pitch.toFixed(3) },
     doors: { front: G.world.doorOpen('front'), back: G.world.doorOpen('back') },
     cats: G.cats.map((c) => c.toJSON()), nextId: getNextId(),
     poops: G.poops.toJSON(), papers: G.papers.toJSON(), graves: G.graves.toJSON(), tv: G.tv.toJSON(),
   };
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) { console.warn('save failed', e); }
 }
 function readSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s?.v === 1 ? s : null; } catch { return null; } }
 addEventListener('pagehide', saveGame);
@@ -900,8 +1270,11 @@ async function boot() {
   window.__G = G; G.debug = { hand, camera, movePlayer, frame: (t) => frame(t), openCard, layToRest, openPaper, openGrave, saveGame }; // debug hook
   refreshMenu();
   requestAnimationFrame(frame);
+  const room = roomFromURL();
+  if (room) { $('coop-code').value = room; joinGame(room); }   // opened from an invite link: straight in
 }
 function refreshMenu() {
+  showMenuPart('menu-main');
   const s = readSave();
   $('btn-continue').classList.toggle('hidden', !s);
   $('btn-play').textContent = s ? 'New game' : 'Play';
@@ -910,13 +1283,14 @@ function refreshMenu() {
   $('save-info').classList.toggle('hidden', !s);
 }
 function resetWorld() {
+  removeOthers();
   G.cats.forEach((c) => c.dispose()); G.cats = [];
   G.seat = null; G.lapCat = null; G.carried = null; held.visible = true;
   for (const p of G.world.perches) p.occ = null;
   G.poops.clear(); G.papers.clear(); G.graves.clear(); clearGraveColliders(); G.birds.clear(); G.traffic.clear();
   floaters.forEach((f) => scene.remove(f.s)); floaters.length = 0;
 }
-function startGame(save = null) {
+function startGame(save = null, { guest = false, lock = !guest } = {}) {
   initAudio();
   $('menu').classList.add('hidden'); $('gameover').classList.add('hidden');
   ['hud', 'alerts', 'crosshair', 'toolbar'].forEach((i) => $(i).classList.remove('hidden'));
@@ -937,8 +1311,9 @@ function startGame(save = null) {
     G.tv.load(save.tv);
     W.setDoor('front', !!save.doors?.front); W.setDoor('back', !!save.doors?.back);
     G.player.pos.set(save.player.x, 0, save.player.z); G.player.yaw = save.player.yaw; G.player.pitch = save.player.pitch;
+    if (guest) { const s = W.spawn; G.player.pos.set(s.x, 0, s.z); G.player.yaw = s.yaw; G.player.pitch = -0.05; }   // a co-op guest arrives at the gate
     G.playing = true;
-    toast(`Welcome back! Day ${G.day} 🐾`, 'good');
+    if (!guest) toast(`Welcome back! Day ${G.day} 🐾`, 'good');
   } else {
     Object.assign(G.stats, { adopted: 0, born: 0, died: 0, high: 0, oldest: 0 });
     Object.assign(G, { bowl: { food: 3, max: 5 }, bag: 2, t: 8 * HOUR, day: 1, water: 100, startDate: new Date().toISOString() });
@@ -955,9 +1330,12 @@ function startGame(save = null) {
   }
   G.world.setBowl(G.bowl.food);
   updateTime(0);
-  reqLock();
+  movePlayer(0); updateHud();   // place the camera now, in case the game starts paused (co-op)
+  if (lock) reqLock();
 }
 function endGame() {
+  if (isGuest()) { endGuest(''); return; }
+  if (G.net) leaveRoom();
   saveGame();
   G.quitting = true; G.playing = false; G.paused = false; purr(false); spray(false); G.tv?.mute();
   if (document.pointerLockElement) document.exitPointerLock();
@@ -983,7 +1361,7 @@ boot().catch((e) => { console.error(e); document.body.insertAdjacentHTML('before
 // ------------------------------------------------------------------ installable app
 let installEvt = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('btn-install').classList.remove('hidden'); });
-addEventListener('appinstalled', () => { installEvt = null; $('btn-install').classList.add('hidden'); toast('Installed! Find Cat Owner 3D on your home screen 🐾', 'good'); });
+addEventListener('appinstalled', () => { installEvt = null; $('btn-install').classList.add('hidden'); toast('Installed! Find Crazy Cat Lady on your home screen 🐾', 'good'); });
 $('btn-install').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('btn-install').classList.add('hidden'); };
 {
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
