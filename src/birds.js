@@ -104,7 +104,7 @@ export class Birds {
         // danger: cats (closer if they're stalking) or the player
         if (Math.hypot(P.x - m.position.x, P.z - m.position.z) < 1.6) this.flyOff(b);
         else for (const c of G.cats) {
-          if (c.dead) continue;
+          if (c.dead || (G.title && c.act !== 'stalk')) continue;   // title screen: only the cued stalker gets close
           const d = Math.hypot(c.x - m.position.x, c.z - m.position.z);
           if (d < (c.act === 'stalk' ? 0.8 : 1.9)) { this.flyOff(b); break; }
         }

@@ -6,6 +6,8 @@ import { Cat, HOUR, DAY, stageOf, ageMonths, makeIcon, getNextId, setNextId } fr
 import { COATS } from './fur.js';
 import { Frames, Laptop, TV } from './media.js';
 import { initTouch, stick, touchText } from './touch.js';
+import { createTitle } from './title.js';
+import { Plants } from './plants.js';
 let touchUI = null;   // set up in the input section
 import { initAudio, setSound, meow, hiss, purr, spray, pop, chime, rustle, thud } from './audio.js';
 import { makeHand, makeScoop } from './hand.js';
@@ -59,6 +61,7 @@ const G = {
 };
 
 function toast(msg, kind = '') {
+  if (G.title) return;   // nothing to announce on the title screen
   if (touchUI?.on) msg = touchText(msg);
   const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = msg;
   $('toasts').appendChild(d);
@@ -91,6 +94,7 @@ function updateFloaters(dt) {
 
 const WEIGHTS = { in: [['bed', 1], ['kit', 1], ['liv', 2]], out: [['back', 4], ['front', 2.2], ['sideW', 0.7], ['sideE', 0.7], ['street', 1.1]] };
 function randomPoint(kind = 'in') {
+  if (G.title && kind === 'out') return title.gardenPoint();
   const W = G.world, list = WEIGHTS[kind] ?? [[kind, 1]];
   const total = list.reduce((s, [, w]) => s + w, 0);
   for (let k = 0; k < 6; k++) {
@@ -106,7 +110,7 @@ const playerInside = () => G.world.inHouse(G.player.pos.x, G.player.pos.z);
 const anyDoorOpen = () => G.world.doorOpen('front') || G.world.doorOpen('back');
 // cats head out only at night, through an open door, while you're outside too; once out they stay out while it's night and a door is open
 function canGoOut() { return G.isNight && anyDoorOpen() && !playerInside(); }
-function canStayOut() { return G.isNight && anyDoorOpen(); }
+function canStayOut() { return G.title || (G.isNight && anyDoorOpen()); }   // title screen: the garden cats stay in the garden
 /** the player is sitting down with the TV on, close enough to watch it */
 function watchingTV() { const t = G.world.tv; return !!G.seat && G.tv.on && Math.hypot(G.seat.x - t.x, G.seat.z - t.z) < 6.5; }
 /** a free spot on the rug in front of the TV for a cat to sit and watch */
@@ -134,6 +138,7 @@ function addCat(o = {}) {
 // ------------------------------------------------------------------ fights / play / love
 const busy = (c) => c.dead || c.fighting || c.sick || c.sleeping || c.love || c.perch || c.jump || c.act === 'play' || c.act === 'poop' || c.act === 'carried';
 function startFight(a, outdoor = false) {
+  if (G.title) return false;
   const cands = G.cats.filter((c) => c !== a && !busy(c) && c.age > 1.5 && c.inside === a.inside && Math.hypot(c.x - a.x, c.z - a.z) < (outdoor ? 5 : 9));
   if (!cands.length) { if (!outdoor) a.stress = 6; return false; }
   cands.sort((p, q) => Math.hypot(p.x - a.x, p.z - a.z) - Math.hypot(q.x - a.x, q.z - a.z));
@@ -356,7 +361,7 @@ canvas.addEventListener('mousedown', (e) => {
   if (!locked) { reqLock(); return; }
   mouseDown = true; primary(true);
 });
-addEventListener('mouseup', () => { mouseDown = false; });
+addEventListener('mouseup', () => { mouseDown = false; plantSprayT = 0; });
 document.addEventListener('pointerlockchange', () => {
   if (lockFail) return;
   locked = document.pointerLockElement === canvas;
@@ -373,7 +378,7 @@ touchUI = initTouch({
     G.player.yaw -= dx * 0.0055; G.player.pitch = clamp(G.player.pitch - dy * 0.0055, -1.35, 1.35);
   },
   useDown() { if (!G.playing || G.paused || G.map || panelOpen()) return; initAudio(); mouseDown = true; primary(true); },
-  useUp() { mouseDown = false; },
+  useUp() { mouseDown = false; plantSprayT = 0; },
   interact() { if (G.playing && !G.paused && !G.map && !panelOpen()) { initAudio(); interact(); } },
   interactHold() { if (!G.playing || panelOpen()) return; const f = lookedAtFrame(); if (f?.has) { G.frames.remove(f); toast('Photo taken down 🖼️'); } else interact(); },
   lift() { if (!G.playing || G.paused || G.map || panelOpen()) return; if (G.carried) putDownCat(); else { const c = catAlongRay(2.8); if (c) pickUpCat(c); else toast('Look at a cat to pick them up'); } },
@@ -445,6 +450,39 @@ function lookedAtFrame() {
   return best;
 }
 const lookedAtTV = () => { const t = G.world.tv; return nearPoint(t, 0.72, G.seat ? 7 : 4.5); };
+const ROOM_NAME = { bed: 'bedroom', kit: 'kitchen', liv: 'living room' };
+const plantRoom = (p) => ROOM_NAME[G.world.roomAt(p.sp.x, p.sp.z)] ?? 'house';
+function lookedAtPlant() {
+  let best = null, bt = 1e9;
+  for (const p of G.plants.list) {
+    if (Math.hypot(p.sp.x - G.player.pos.x, p.sp.z - G.player.pos.z) > 2.6) continue;
+    const t = nearPoint(G.plants.aim(p), Math.max(0.22, p.sp.r * 1.1), 3.0);
+    if (t && t < bt) { bt = t; best = p; }
+  }
+  return best;
+}
+const daysAgo = (d) => (d < 1 ? 'today' : d < 2 ? 'yesterday' : `${Math.floor(d)} days ago`);
+function onPlantChange(p, st) {
+  if (st === 'brown') { toast(`🥀 The plant in the ${plantRoom(p)} is turning brown — give it some water!`, 'warn'); }
+  else if (st === 'dead') { toast(`🍂 The plant in the ${plantRoom(p)} has died. Clear it away and plant a new one.`, 'bad'); }
+}
+function waterPlant(p) {
+  const r = G.plants.use(p, G.t / DAY);
+  if (r === 'revived') toast('💧 Watered — the plant should perk up again', 'good'); else toast('💧 Plant watered');
+  pop(700);
+}
+/** E on a plant: clear away a dead one or plant a new cutting; living ones need the spray bottle */
+function usePlant(p) {
+  if (p.state === 'ok' || p.state === 'brown') {
+    if (G.tool !== 3) { selectTool(3); toast('Water plants with the spray bottle 💦 — hold click on the plant'); }
+    else toast('Hold click on the plant to spray it with water 💦');
+    return;
+  }
+  const r = G.plants.use(p, G.t / DAY);
+  heldAnim = 1;
+  if (r === 'cleared') { toast('🍂 You clear away the dead plant · [E] again to plant a new cutting'); rustle(); }
+  else if (r === 'planted') { toast('🌱 You plant a new cutting. Keep it watered — it takes about 4 weeks to grow back', 'good'); chime(); }
+}
 function lookedAtSeat() {
   if (G.seat) return null;
   let best = null, bt = 1e9;
@@ -619,6 +657,8 @@ function interact() {
   if (nearPoint(G.world.bowl, 0.5, 3.5)) { heldAnim = 1; useKibble(null); return; }
   if (lookedAtTray() || lookedAtPoop()) { heldAnim = 1; useScoop(); return; }
   if (lookedAtTV()) { G.tv.press(); toast(G.tv.on ? `📺 ${G.tv.channel.name}${G.tv.channel.nature ? ' — the cats love this one' : ''}` : '📺 TV off'); return; }
+  const pl = lookedAtPlant();
+  if (pl) { usePlant(pl); return; }
   const f = lookedAtFrame();
   if (f) { pickPhoto(f); return; }
   const st = lookedAtSeat();
@@ -820,8 +860,15 @@ function updateTargeting() {
     else if (nearPoint(G.world.carrier, 0.6, 3.5)) msg = '[E] Adopt a new cat 🐱';
     else if (lookedAtTV()) msg = `📺 [E] ${G.tv.nextLabel()}`;
     else {
-      const f = lookedAtFrame(), st = lookedAtSeat();
-      if (f) msg = f.has ? '🖼️ [E] Change the photo · [R] take it down' : '🖼️ [E] Put one of your photos in this frame';
+      const f = lookedAtFrame(), st = lookedAtSeat(), pl = lookedAtPlant();
+      if (pl) {
+        const now = G.t / DAY, grow = pl.growth < 1 ? ` · growing (${Math.round(pl.growth * 100)}%)` : '';
+        msg = pl.state === 'dead' ? '🍂 The plant has died · [E] clear it away'
+          : pl.state === 'empty' ? '🌱 Empty pot · [E] plant a new cutting'
+          : pl.state === 'brown' ? `🥀 The plant is brown and wilting! · ${G.tool === 3 ? 'hold click to water it' : 'water it with the spray bottle (4)'}${grow}`
+          : `🪴 ${G.tool === 3 ? 'Hold click to water the plant' : 'Plant · water it with the spray bottle (4)'} · last watered ${daysAgo(now - pl.watered)}${grow}`;
+      }
+      else if (f) msg = f.has ? '🖼️ [E] Change the photo · [R] take it down' : '🖼️ [E] Put one of your photos in this frame';
       else if (st) msg = `[E] Sit on the ${st.name}`;
       else if (G.seat) msg = 'Sitting · move or [E] to get up';
     }
@@ -844,6 +891,10 @@ function updateAlerts(dt) {
   }
   const box = $('alerts'); box.innerHTML = '';
   if (G.poops.trayFull) { const d = document.createElement('div'); d.className = 'alert warn'; d.textContent = '💩 Litter tray is full'; box.appendChild(d); }
+  for (const [st, txt, k] of [['brown', '🥀 needs water', 'warn'], ['dead', '🍂 has died', 'bad']]) {
+    const ps = G.plants.list.filter((p) => p.state === st);
+    if (ps.length) { const d = document.createElement('div'); d.className = 'alert ' + k; d.textContent = ps.length === 1 ? `${txt.slice(0, 2)} The ${plantRoom(ps[0])} plant ${txt.slice(3)}` : `${txt.slice(0, 2)} ${ps.length} plants ${st === 'brown' ? 'need water' : 'have died'}`; box.appendChild(d); }
+  }
   list.slice(0, 7).forEach(([c, ic, txt, k]) => {
     const d = document.createElement('div'); d.className = 'alert ' + k; d.textContent = `${ic} ${c.name} ${txt}`;
     d.onclick = () => openCard(c); box.appendChild(d);
@@ -862,9 +913,9 @@ function updateHud() {
 }
 
 // ------------------------------------------------------------------ main loop
-let lastT = performance.now(), sprayHitT = 0, saveT = 20;
+let lastT = performance.now(), sprayHitT = 0, plantSprayT = 0, saveT = 20;
 function frame(now) {
-  const dt = Math.min((now - lastT) / 1000, 0.05); lastT = now;
+  const dt = Math.max(0, Math.min((now - lastT) / 1000, 0.05)); lastT = now;   // never step backwards
   if (G.world) {
     if (G.playing && !G.paused) {
       G.time += dt;
@@ -885,6 +936,12 @@ function frame(now) {
             if (c.fighting) { endFight(c, true); toast('Fight broken up! 💦', 'good'); chime(); }
             else { c.scare(3, G.player.pos.x, G.player.pos.z); c.affection = Math.max(0, c.affection - 6); c.stress += 2; spawnIcon(c, '💦'); meow(c.pitch() * 1.4, 0.4, 0.6); }
           }
+          // a good spritz waters a plant
+          const pl = c ? null : lookedAtPlant();
+          if (pl && (pl.state === 'ok' || pl.state === 'brown')) {
+            plantSprayT += dt;
+            if (plantSprayT >= 0.5) { plantSprayT = -1e9; waterPlant(pl); }   // once per press
+          }
         } else spray(false);
       } else { spray(false); G.water = Math.min(100, G.water + 6 * dt); }
       if (!(G.tool === 3 && mouseDown)) spray(false);
@@ -897,11 +954,13 @@ function frame(now) {
         G.laptop.update(dt, room === 'bed' && Math.hypot(P.x - L.x, P.z - L.z) < 7);
         G.tv.update(dt, P, room === 'liv'); }
       G.poops.update(G.time);
+      G.plants.update(G.t / DAY, onPlantChange);
       updateFloaters(dt); updateSpray(dt); updateHeld(dt, G.time);
       updateTargeting(); updateAlerts(dt); updateHud(); updateMatchGlow(G.time);
       touchUI.show(!panelOpen());
       saveT -= dt; if (saveT <= 0) { saveT = 20; saveGame(); }
     }
+    else if (G.title) title.update(dt);
     renderer.render(scene, G.map ? mapCam : camera);
   }
   requestAnimationFrame(frame);
@@ -916,7 +975,7 @@ function saveGame() {
     player: { x: +P.pos.x.toFixed(2), z: +P.pos.z.toFixed(2), yaw: +P.yaw.toFixed(3), pitch: +P.pitch.toFixed(3) },
     doors: { front: G.world.doorOpen('front'), back: G.world.doorOpen('back') },
     cats: G.cats.map((c) => c.toJSON()), nextId: getNextId(),
-    poops: G.poops.toJSON(), papers: G.papers.toJSON(), graves: G.graves.toJSON(), tv: G.tv.toJSON(),
+    poops: G.poops.toJSON(), papers: G.papers.toJSON(), graves: G.graves.toJSON(), tv: G.tv.toJSON(), plants: G.plants.toJSON(),
   };
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(data)); } catch (e) { console.warn('save failed', e); }
 }
@@ -936,13 +995,20 @@ async function boot() {
   G.frames = new Frames(scene, G.world.frames);
   G.laptop = new Laptop(scene, G.world.laptop);
   G.tv = new TV(scene, G.world.tv);
+  G.plants = new Plants(scene, G.world.plants);
   G.world.setBowl(G.bowl.food);
   selectTool(0);
   updateTime(0);
-  window.__G = G; G.debug = { hand, camera, movePlayer, frame: (t) => frame(t), openCard, layToRest, openPaper, openGrave, saveGame }; // debug hook
+  window.__G = G; G.debug = { hand, camera, movePlayer, frame: (t) => frame(t), title: () => title, openCard, layToRest, openPaper, openGrave, saveGame }; // debug hook
   refreshMenu();
+  title.start();
   requestAnimationFrame(frame);
 }
+// the animated title screen (see title.js)
+const title = createTitle({
+  G, scene, camera, addCat, held, updateTime, updateFloaters: (dt) => updateFloaters(dt),
+  setSound, soundOn: () => snd,
+});
 function refreshMenu() {
   const s = readSave();
   $('btn-continue').classList.toggle('hidden', !s);
@@ -963,6 +1029,7 @@ function startGame(save = null) {
   $('menu').classList.add('hidden'); $('gameover').classList.add('hidden');
   ['hud', 'alerts', 'crosshair', 'toolbar'].forEach((i) => $(i).classList.remove('hidden'));
   goFullscreen(); touchUI.show(true);
+  title.stop();
   resetWorld();
   Object.assign(G, { paused: false, map: false, quitting: false, hourAbs: undefined, time: 0 });
   G.world.hideInMap.forEach((o) => (o.visible = true));
@@ -977,6 +1044,7 @@ function startGame(save = null) {
     G.poops.load(save.poops); G.papers.load(save.papers); G.graves.load(save.graves);
     G.graves.list.forEach(addGraveCollider);
     G.tv.load(save.tv);
+    G.plants.load(save.plants, G.t / DAY);
     W.setDoor('front', !!save.doors?.front); W.setDoor('back', !!save.doors?.back);
     G.player.pos.set(save.player.x, 0, save.player.z); G.player.yaw = save.player.yaw; G.player.pitch = save.player.pitch;
     G.playing = true;
@@ -986,6 +1054,7 @@ function startGame(save = null) {
     Object.assign(G, { bowl: { food: 3, max: 5 }, bag: 2, t: 8 * HOUR, day: 1, water: 100, startDate: new Date().toISOString() });
     W.setDoor('front', false); W.setDoor('back', false);
     G.tv.load(null);
+    G.plants.reset(G.t / DAY);
     const s = W.spawn;
     G.player.pos.set(s.x, 0, s.z); G.player.yaw = s.yaw; G.player.pitch = -0.05;
     G.playing = true;
@@ -1019,6 +1088,7 @@ function saveAndQuit() {
   touchUI.show(false);
   closePanels(); $('pause').classList.add('hidden'); $('gameover').classList.add('hidden');
   $('menu').classList.remove('hidden'); refreshMenu();
+  resetWorld(); title.start();
 }
 $('btn-play').onclick = () => { if (readSave() && !confirm('Start a new game? Your saved game will be replaced.')) return; localStorage.removeItem(SAVE_KEY); startGame(); };
 $('btn-continue').onclick = () => { const s = readSave(); if (s) startGame(s); };

@@ -337,6 +337,7 @@ export class Cat {
   }
 
   tryStalk() {
+    if (this.G.title && !this.titleStalk) return false;   // on the title screen the pounces are cued (title.js)
     const birds = this.G.birds.landed();
     let best = null, bd = 9;
     for (const b of birds) { const d = Math.hypot(b.mesh.position.x - this.x, b.mesh.position.z - this.z); if (d < bd) { bd = d; best = b; } }

@@ -410,7 +410,7 @@ export async function loadWorld(scene) {
   }
 
   return {
-    frames: info.frames ?? [], seats: info.seats ?? [], laptop: info.laptop, tv: info.tv,
+    frames: info.frames ?? [], seats: info.seats ?? [], plants: info.plants ?? [], laptop: info.laptop, tv: info.tv,
     house, info, mats, ceiling, hideInMap, lights: pls, setBowl, roomAt, inHouse, path, collide, free, passable, randomIn,
     doors, doorOpen, setDoor, updateDoors, setDaylight, winEntries, AREAS,
     perches: info.perches, bowl: info.bowl, tray: info.tray, carrier: info.carrier, spawn: info.spawn,

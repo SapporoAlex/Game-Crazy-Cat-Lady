@@ -74,13 +74,11 @@ function seat(B, x, z, y, face, name) { (B.extra.seats ??= []).push({ x, z, y, f
 // a wall picture the player can put their own photo into (plane faces yaw ry)
 function frame(B, id, x, y, z, w, h, ry) { (B.extra.frames ??= []).push({ id, x, y, z, w, h, ry }); }
 
+// a potted plant: the pot and soil are baked in; the leaves are live (plants.js) so they can wilt, die and regrow
 function plant(B, x, z, r, h, leaves, y0 = 0) {
   B.cyl(x, z, r, y0, h, 'Pot', { r2: r * 0.78 });
   B.cyl(x, z, r * 0.9, y0 + h - 0.02, 0.03, 'Soil');
-  for (let i = 0; i < leaves; i++) {
-    const a = (i / leaves) * Math.PI * 2;
-    B.ell(x + Math.cos(a) * r * 0.8, y0 + h + 0.3 + (i % 3) * 0.2 * (r / 0.25), z + Math.sin(a) * r * 0.8, 0.14 * r / 0.25, 0.34 * r / 0.25, 0.09 * r / 0.25, 'Plant', { rot: a });
-  }
+  (B.extra.plants ??= []).push({ x, z, r, soil: y0 + h + 0.01, leaves });
 }
 
 export function buildHouse(B) {

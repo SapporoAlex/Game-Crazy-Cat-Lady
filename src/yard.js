@@ -158,6 +158,7 @@ export function buildYard(B) {
   B.box(-0.6, -13.12, 1.5, 0.05, 0.47, 0.45, 'Wood', { bevel: 0.01 });
   for (const ox of [-0.65, 0.65]) B.box(-0.6 + ox, -12.9, 0.06, 0.4, 0, 0.42, 'FenceDark', { bevel: 0.01 });
   B.solid(-0.6, -12.95, 1.5, 0.55, { name: 'gbench', cat: true });
+  for (const ox of [-0.45, 0, 0.45]) (B.extra.seats ??= []).push({ x: -0.6 + ox, z: -12.86, y: 0.47, face: 0, name: 'garden bench' });   // sit facing the house
   tree(B, -7.0, -12.3, 1.15);
   tree(B, 7.2, -7.6, 0.8);
   // memorial garden border (graves go here)
