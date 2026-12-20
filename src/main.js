@@ -1248,11 +1248,22 @@ function guestTime(dt) {
 }
 
 // ---- starting, leaving, status
-function coopStatus(text) {
-  $('coop-status').textContent = text;
-  $('pause-coop-status').textContent = text;
+let coopText = '';
+function coopStatus(text = coopText) {
+  coopText = text;
+  const via = G.net?.connected && G.net.via ? ` · ${G.net.via === 'direct' ? 'direct link' : 'via relay server'}` : '';
+  $('coop-status').textContent = text + via;
+  $('pause-coop-status').textContent = text + via;
   $('coop-chip').classList.toggle('hidden', !G.net);
 }
+/** what the connection is doing, so a failure can be pinned down: meeting servers reachable and the route in use */
+function coopDiag() {
+  const n = G.net; if (!n?.diag) { $('coop-diag').textContent = $('joining-diag').textContent = ''; return; }
+  const d = n.diag();
+  const txt = `Meeting servers: Nostr ${d.relays} · MQTT ${d.brokers}${d.via ? ` · connected ${d.via === 'direct' ? 'directly' : 'through a relay server'}` : ''}`;
+  $('coop-diag').textContent = txt; $('joining-diag').textContent = txt;
+}
+setInterval(coopDiag, 1000);
 function showInvite() {
   const code = G.net.code, link = inviteLink(code);
   $('coop-chip-code').textContent = code;
@@ -1278,7 +1289,8 @@ async function hostGame() {
       onMsg: hostMsg,
       onJoin: () => coopStatus('🤝 Connecting…'),
       onLeave: guestLeft,
-      onError: (e) => { console.warn('co-op', e); if (e.code === 'peer-connect-failed') coopStatus('⚠️ Couldn\'t connect to your friend (their network may need a TURN relay)'); },
+      onError: (e) => console.warn('co-op', e),
+      onDiag: () => coopStatus(),
     });
   } catch (e) {
     console.error(e); toast('Co-op needs an internet connection — playing alone for now', 'bad'); return;
@@ -1296,19 +1308,14 @@ async function joinGame(code) {
   showMenuPart('joining');
   $('joining-text').textContent = `Looking for game ${code}…`;
   let gaveUp = false;
-  const giveUp = setTimeout(() => { gaveUp = true; if (!G.playing) { leaveRoom(); backToCoopMenu(`Couldn't join game ${code}. Check the code and that the host still has the game open. If it still fails, one of your networks (often mobile data, or a school or office network) may block direct connections between players: try both on the same Wi-Fi, or another network.`); } }, 25000);
+  const giveUp = setTimeout(() => { gaveUp = true; if (!G.playing) { const d = G.net?.diag?.(); leaveRoom(); backToCoopMenu(`Couldn't join game ${code}. Check the code and that the host still has the game open (and its computer awake).${d ? ` Meeting servers reached from this computer: Nostr ${d.relays}, MQTT ${d.brokers}${d.relays.startsWith('0/') && d.brokers.startsWith('0/') ? ' — this network seems to block them all (some school, office and hotel networks do).' : '.'}` : ''}`); } }, 25000);
   try {
     G.net = await openRoom('guest', code, {
       onMsg: guestMsg,
       onJoin: () => { $('joining-text').textContent = 'Found it! Saying hello…'; G.net.send({ t: 'hello', name: playerName() }); },
       onLeave: () => endGuest('The host left the game.'),
-      onError: (e) => {
-        console.warn('co-op', e);
-        if (e.code === 'peer-connect-failed' && !G.playing) {   // found the host, but the direct link between the two networks failed
-          clearTimeout(G.net?.giveUp); leaveRoom();
-          backToCoopMenu(`Found game ${code}, but couldn't connect to it. One of your networks (often mobile data, or a school or office network) blocks direct connections between players. Try both on the same Wi-Fi, or another network.`);
-        }
-      },
+      onDiag: () => coopStatus(),
+      onError: (e) => console.warn('co-op', e),
     });
     G.net.giveUp = giveUp;
   } catch (e) { clearTimeout(giveUp); console.error(e); backToCoopMenu('Couldn\'t start co-op — are you online?'); }

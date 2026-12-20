@@ -138,3 +138,5 @@ body.touch #crosshair.on{transform:scale(1.8)}
 .invite{display:flex;gap:6px;align-items:center;justify-content:center;margin:0 0 12px}
 .invite input{font:inherit;font-size:13px;flex:1;min-width:0;max-width:340px;border:2px solid #cdb6e6;border-radius:12px;padding:8px 10px;color:#3b2a4a}
 .invite button{margin:0}
+
+.coop-diag{font-size:12px;opacity:.7;margin:2px 0 8px}

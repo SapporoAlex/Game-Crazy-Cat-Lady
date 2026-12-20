@@ -21,7 +21,11 @@ WASD move · Shift run · mouse look (click the canvas; if pointer‑lock is una
 
 ## Play together (two-player co-op)
 
-Two people can look after the same house, each in their own browser, on any device. The game still runs from GitHub Pages: there is no game server. The two browsers connect **peer to peer over WebRTC**. They find each other through free public [Nostr](https://nostr.com) relays, using the [trystero](https://github.com/dmotz/trystero) library, which is loaded from jsDelivr through the import map in `index.html` (Vite bundles it from `node_modules` instead).
+Two people can look after the same house, each in their own browser, on any device. The game still runs from GitHub Pages: there is no game server of its own. Two independent routes connect the players, both run at once:
+- **Direct (WebRTC)**: the browsers find each other through public [Nostr](https://nostr.com) relays (the [trystero](https://github.com/dmotz/trystero) library, from jsDelivr through the import map in `index.html`; Vite bundles it from `node_modules`), then talk peer to peer. Fastest, used whenever it works.
+- **Through a relay server (MQTT)**: the browsers also meet on public MQTT brokers (`BROKERS` in `src/net.js`, free, no sign-up). If the two computers can't connect directly, because a router, firewall or VPN is in the way, the game's messages go through a broker instead, end-to-end encrypted with a key made from the room code. The brokers only see scrambled bytes on a topic named after a hash of the code.
+
+The pause screen and the joining screen show which meeting servers this computer can reach (`Nostr 10/10 · MQTT 2/2`) and which route is in use, so a failure can be pinned down. If both show 0, that network blocks them.
 
 **Inviting a friend**
 1. On the title screen choose **👫 Play together → Host a game**. You play your own saved game (or start a new one).
@@ -36,8 +40,8 @@ Two people can look after the same house, each in their own browser, on any devi
 - If the host quits or loses connection, the guest gets a message and goes back to the menu. If the guest leaves, the host carries on alone, and the same link still works for rejoining. When the host pauses, the house pauses for both players.
 
 **Limits**
-- Most home and mobile networks connect directly. Strict networks (some offices, schools and mobile carriers, roughly **1 connection in 10**) block direct peer-to-peer links. These players see "Couldn't find game…" or "Couldn't connect" unless a **TURN relay** is configured. To add one, put its address in `TURN_SERVERS` at the top of `src/net.js`, for example `[{ urls: 'turn:turn.example.com:3478', username: '…', credential: '…' }]`, using a TURN provider's free tier or your own [coturn](https://github.com/coturn/coturn) server.
-- The players meet through the public relays listed in `RELAYS` at the top of `src/net.js` (checked to be working in December 2026). Free relays sometimes shut down; if co-op stops finding games, swap out the dead ones.
+- Networks that block direct links fall back to the MQTT brokers automatically. A network that blocks the brokers' ports too (8084, 8884; some offices and schools) can only connect directly. A **TURN server** would make the direct route work almost everywhere: put its address in `TURN_SERVERS` at the top of `src/net.js`, for example `[{ urls: 'turn:turn.example.com:3478', username: '…', credential: '…' }]`, from a TURN provider's free tier or your own [coturn](https://github.com/coturn/coturn) server. (No free public TURN server without an account was working in December 2026.)
+- Free public relays and brokers come and go. If co-op stops connecting, check the counts on the pause screen and swap dead entries out of `RELAYS` / `BROKERS` in `src/net.js`.
 - Co-op needs an internet connection and a secure page (https, or localhost while developing).
 - Browsers slow down hidden tabs, so the host should keep the game on screen. If the host switches away, the house stops for both players.
 - To try it alone, open the invite link in a second tab or window.
