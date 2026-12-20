@@ -32,7 +32,7 @@ Two people can look after the same house, each in their own browser, on any devi
 - The **host** runs the simulation and owns the save. About 10 times a second it sends a snapshot: cat positions, poses and moods, the bowl, the bag, the doors, the TV channel, the time of day and the paused state. Twice a second it also sends the slower things: the cats' needs, names and ages, poops, newspapers and graves. The guest's screen glides between snapshots.
 - The **guest** runs no cat AI and **never saves**: their own single-player save is left as it was. What they do is sent to the host, who carries it out: patting, kibble, medicine, the spray bottle, the matchmaker, scooping, E on doors, the bowl, the tray, the TV and the adoption carrier, Q to pick up and put down cats, renaming and burying cats, and recycling the newspaper. Messages about the guest's own actions go to the guest; news from the house (fights, kittens, nightfall) reaches both players.
 - The guest's photo frames, the laptop, sitting down and the map stay local to the guest.
-- Each player sees the other as a simple figure with a name tag. Touch controls work for both players.
+- Each player sees the other as a little old lady with wild grey hair and a name tag: the host in a light blue dress, the guest in light green. She faces where that player looks, bobs as she walks, holds their tool, carries cats in both arms and sits down with them.
 - If the host quits or loses connection, the guest gets a message and goes back to the menu. If the guest leaves, the host carries on alone, and the same link still works for rejoining. When the host pauses, the house pauses for both players.
 
 **Limits**
