@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- Cat Owner 3D app icon: a round orange cat on a pink-to-lilac tile -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffb3cf"/><stop offset="1" stop-color="#b79cff"/>
+    </linearGradient>
+    <radialGradient id="fur" cx="0.45" cy="0.38" r="0.7">
+      <stop offset="0" stop-color="#ffb35c"/><stop offset="1" stop-color="#f07a1f"/>
+    </radialGradient>
+  </defs>
+  <rect id="tile" width="512" height="512" rx="112" fill="url(#bg)"/>
+  <g id="cat">
+    <!-- ears -->
+    <path d="M120 230 L150 90 Q158 70 176 84 L248 150 Z" fill="#f07a1f"/>
+    <path d="M392 230 L362 90 Q354 70 336 84 L264 150 Z" fill="#f07a1f"/>
+    <path d="M146 196 L164 116 L218 160 Z" fill="#ff9fc0"/>
+    <path d="M366 196 L348 116 L294 160 Z" fill="#ff9fc0"/>
+    <!-- head -->
+    <ellipse cx="256" cy="290" rx="172" ry="150" fill="url(#fur)"/>
+    <!-- tabby stripes -->
+    <path d="M256 150 q-10 30 0 58 q10 -28 0 -58Z" fill="#d9651a"/>
+    <path d="M214 158 q-6 24 6 44 q4 -24 -6 -44Z" fill="#d9651a"/>
+    <path d="M298 158 q6 24 -6 44 q-4 -24 6 -44Z" fill="#d9651a"/>
+    <!-- muzzle -->
+    <ellipse cx="256" cy="350" rx="86" ry="58" fill="#ffe3c4"/>
+    <!-- eyes -->
+    <ellipse cx="190" cy="282" rx="34" ry="40" fill="#2b2040"/>
+    <ellipse cx="322" cy="282" rx="34" ry="40" fill="#2b2040"/>
+    <circle cx="202" cy="268" r="13" fill="#fff"/><circle cx="334" cy="268" r="13" fill="#fff"/>
+    <circle cx="182" cy="298" r="6" fill="#fff" opacity=".8"/><circle cx="314" cy="298" r="6" fill="#fff" opacity=".8"/>
+    <!-- cheeks -->
+    <ellipse cx="150" cy="340" rx="24" ry="14" fill="#ff8fb3" opacity=".55"/>
+    <ellipse cx="362" cy="340" rx="24" ry="14" fill="#ff8fb3" opacity=".55"/>
+    <!-- nose + mouth -->
+    <path d="M240 326 h32 q-4 18 -16 22 q-12 -4 -16 -22Z" fill="#ff6f9c"/>
+    <path d="M256 348 q-6 22 -30 18 M256 348 q6 22 30 18" stroke="#2b2040" stroke-width="7" fill="none" stroke-linecap="round"/>
+    <!-- whiskers -->
+    <g stroke="#fff" stroke-width="6" stroke-linecap="round" opacity=".9">
+      <path d="M160 352 L84 340"/><path d="M162 368 L88 380"/>
+      <path d="M352 352 L428 340"/><path d="M350 368 L424 380"/>
+    </g>
+  </g>
+</svg>

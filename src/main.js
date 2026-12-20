@@ -5,6 +5,8 @@ import { loadWorld } from './world.js';
 import { Cat, HOUR, DAY, stageOf, ageMonths, makeIcon, getNextId, setNextId } from './cat.js';
 import { COATS } from './fur.js';
 import { Frames, Laptop, TV } from './media.js';
+import { initTouch, stick, touchText } from './touch.js';
+let touchUI = null;   // set up in the input section
 import { initAudio, setSound, meow, hiss, purr, spray, pop, chime, rustle, thud } from './audio.js';
 import { makeHand, makeScoop } from './hand.js';
 import { Poops, Papers, Graves, headlineFor, gameDate, fmtDate, ageText } from './props.js';
@@ -19,7 +21,7 @@ const SAVE_KEY = 'catowner3d.save.v1';
 // ------------------------------------------------------------------ renderer / scene
 const canvas = $('c');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));   // touch devices drop to 1.5 (see touch setup)
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 1.05;
 const scene = new THREE.Scene();
@@ -57,6 +59,7 @@ const G = {
 };
 
 function toast(msg, kind = '') {
+  if (touchUI?.on) msg = touchText(msg);
   const d = document.createElement('div'); d.className = 'toast ' + kind; d.textContent = msg;
   $('toasts').appendChild(d);
   if ($('toasts').children.length > 5) $('toasts').firstChild.remove();
@@ -321,6 +324,37 @@ document.addEventListener('pointerlockchange', () => {
   locked = document.pointerLockElement === canvas;
   if (!locked && G.playing && !panelOpen() && !G.map && !G.paused && !G.quitting && !G.picking) pauseGame();
 });
+// ------------------------------------------------------------------ touch (phones / tablets)
+touchUI = initTouch({
+  canvas,
+  isPlaying: () => G.playing && !G.paused,
+  isBlocked: () => panelOpen() || G.map || G.paused,
+  isMap: () => !!G.map,
+  look(dx, dy) {
+    if (!G.playing || panelOpen() || G.map) return;
+    G.player.yaw -= dx * 0.0055; G.player.pitch = clamp(G.player.pitch - dy * 0.0055, -1.35, 1.35);
+  },
+  useDown() { if (!G.playing || G.paused || G.map || panelOpen()) return; initAudio(); mouseDown = true; primary(true); },
+  useUp() { mouseDown = false; },
+  interact() { if (G.playing && !G.paused && !G.map && !panelOpen()) { initAudio(); interact(); } },
+  interactHold() { if (!G.playing || panelOpen()) return; const f = lookedAtFrame(); if (f?.has) { G.frames.remove(f); toast('Photo taken down 🖼️'); } else interact(); },
+  lift() { if (!G.playing || G.paused || G.map || panelOpen()) return; if (G.carried) putDownCat(); else { const c = catAlongRay(2.8); if (c) pickUpCat(c); else toast('Look at a cat to pick them up'); } },
+  map() { if (G.playing && !G.paused && !panelOpen()) toggleMap(); },
+  pause() { if (G.playing && !G.paused) pauseGame(); },
+  mapTap(x, y) { mapClick({ clientX: x, clientY: y }); },
+  onEnable() {
+    // no pointer lock on touch screens: the game runs in "always looking" mode
+    lockFail = true; locked = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5)); resize();
+  },
+});
+function goFullscreen() {
+  if (!touchUI.on || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches) return;
+  const el = document.documentElement;
+  try { const r = (el.requestFullscreen || el.webkitRequestFullscreen)?.call(el, { navigationUI: 'hide' }); r?.then?.(() => screen.orientation?.lock?.('landscape').catch(() => {})).catch(() => {}); } catch {}
+}
+
 function pauseGame() { G.paused = true; mouseDown = false; $('pause').classList.remove('hidden'); purr(false); spray(false); G.tv?.mute(); saveGame(); }
 function resumeGame() { G.paused = false; $('pause').classList.add('hidden'); reqLock(); }
 
@@ -682,9 +716,14 @@ function dailyTick() {
 // ------------------------------------------------------------------ player
 function movePlayer(dt) {
   const P = G.player;
-  const fw = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
-  const st = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
-  const sp = (keys.ShiftLeft || keys.ShiftRight ? 4.4 : 2.7);
+  let fw = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0);
+  let st = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0);
+  let sp = (keys.ShiftLeft || keys.ShiftRight ? 4.4 : 2.7);
+  if (stick.x || stick.y) {
+    if (G.seat && Math.hypot(stick.x, stick.y) > 0.5 && !panelOpen()) standUp();
+    const m = Math.hypot(stick.x, stick.y);
+    fw = stick.y / m; st = stick.x / m; sp = stick.run ? 4.4 : 2.7 * Math.min(1, m * 1.25);   // tilt = speed
+  }
   const moving = (fw || st) && !panelOpen() && !G.map && !G.seat;
   if (moving) {
     const l = Math.hypot(fw, st), sx = Math.sin(P.yaw), cz = Math.cos(P.yaw);
@@ -745,7 +784,7 @@ function updateTargeting() {
       else if (G.seat) msg = 'Sitting · move or [E] to get up';
     }
   }
-  prompt.innerHTML = msg; prompt.classList.toggle('hidden', !msg);
+  prompt.innerHTML = touchUI?.on ? touchText(msg) : msg; prompt.classList.toggle('hidden', !msg);
   ch.classList.toggle('on', !!msg);
 }
 
@@ -818,6 +857,7 @@ function frame(now) {
       G.poops.update(G.time);
       updateFloaters(dt); updateSpray(dt); updateHeld(dt, G.time);
       updateTargeting(); updateAlerts(dt); updateHud();
+      touchUI.show(!panelOpen());
       saveT -= dt; if (saveT <= 0) { saveT = 20; saveGame(); }
     }
     renderer.render(scene, G.map ? mapCam : camera);
@@ -857,7 +897,7 @@ async function boot() {
   G.world.setBowl(G.bowl.food);
   selectTool(0);
   updateTime(0);
-  window.__G = G; G.debug = { hand, camera, movePlayer, openCard, layToRest, openPaper, openGrave, saveGame }; // debug hook
+  window.__G = G; G.debug = { hand, camera, movePlayer, frame: (t) => frame(t), openCard, layToRest, openPaper, openGrave, saveGame }; // debug hook
   refreshMenu();
   requestAnimationFrame(frame);
 }
@@ -880,6 +920,7 @@ function startGame(save = null) {
   initAudio();
   $('menu').classList.add('hidden'); $('gameover').classList.add('hidden');
   ['hud', 'alerts', 'crosshair', 'toolbar'].forEach((i) => $(i).classList.remove('hidden'));
+  goFullscreen(); touchUI.show(true);
   resetWorld();
   Object.assign(G, { paused: false, map: false, quitting: false, hourAbs: undefined, time: 0 });
   G.world.hideInMap.forEach((o) => (o.visible = true));
@@ -921,6 +962,7 @@ function endGame() {
   G.quitting = true; G.playing = false; G.paused = false; purr(false); spray(false); G.tv?.mute();
   if (document.pointerLockElement) document.exitPointerLock();
   ['hud', 'alerts', 'crosshair', 'toolbar', 'prompt'].forEach((i) => $(i).classList.add('hidden'));
+  touchUI.show(false);
   closePanels(); $('pause').classList.add('hidden');
   const s = G.stats, score = s.oldest * 2 + s.high * 5 + s.born * 2 - s.died * 3;
   const rating = score < 10 ? 'Kitten Sitter' : score < 30 ? 'Cat Friend' : score < 60 ? 'Cat Whisperer' : 'Cat Legend';
@@ -937,3 +979,18 @@ $('btn-again').onclick = () => { $('gameover').classList.add('hidden'); $('menu'
 let snd = true; $('btn-sound').onclick = () => { snd = !snd; setSound(snd); $('btn-sound').textContent = 'Sound: ' + (snd ? 'on' : 'off'); };
 
 boot().catch((e) => { console.error(e); document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;top:0;background:#fff;color:#c00;z-index:99">${e.stack}</pre>`); });
+
+// ------------------------------------------------------------------ installable app
+let installEvt = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; $('btn-install').classList.remove('hidden'); });
+addEventListener('appinstalled', () => { installEvt = null; $('btn-install').classList.add('hidden'); toast('Installed! Find Cat Owner 3D on your home screen 🐾', 'good'); });
+$('btn-install').onclick = async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $('btn-install').classList.add('hidden'); };
+{
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone = matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches || navigator.standalone;
+  if (ios && !standalone) $('ios-install').classList.remove('hidden');
+}
+// the service worker isn't used by the dev server (it would get in the way of hot reload)
+if ('serviceWorker' in navigator && !(import.meta.env && import.meta.env.DEV)) {
+  addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(() => {}));
+}
