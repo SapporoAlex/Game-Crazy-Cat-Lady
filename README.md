@@ -12,6 +12,13 @@ npm run dev      # then open the printed URL
 WASD move · Shift run · mouse look (click the canvas; if pointer‑lock is unavailable, hold right‑mouse and drag)
 1 Pat · 2 Kibble · 3 Medicine · 4 Spray bottle · 5 Matchmaker · 6 Litter scoop (or mouse wheel) · E interact · Q pick up / put down a cat · M top‑down map · Esc pause
 
+## Phones, tablets and installing
+
+- **Touch controls** switch on automatically on touch screens: drag on the left half to walk (push far to run), drag on the right to look, **✋ Use** = mouse click (hold to pat or spray), **👆 Interact** = E (hold it to take a photo out of a frame), **🐱 Lift** = Q, plus 🗺️ map and ⏸ pause buttons. Tap a tool in the toolbar to pick it.
+- Phones play in landscape; held upright they show a "turn your phone sideways" screen. Tablets work either way.
+- **Install**: the game is a web app (`app/manifest.webmanifest`, `sw.js`). Chrome/Edge show an install icon in the address bar and an **Install app** button on the title screen; on Android use *Add to Home screen*; on iPhone/iPad tap Share → *Add to Home Screen*. Installed, it opens full screen and can start offline once it has been played online (videos still need a connection).
+- Icons live in `app/` and are drawn from `app/icon.svg`.
+
 ## Care loop
 - **Feed**: fill the bowl in the kitchen. The kibble bag refills every morning with one portion per cat. Hungry cats walk to the bowl; hand‑feed with the kibble tool.
 - **Pat**: hold click — cats purr, get calmer and love you more.
