@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-<title>Cat Owner 3D</title>
+<title>Crazy Cat Lady</title>
 <meta name="description" content="Walk around your home and look after your cats.">
 <meta name="theme-color" content="#ff7aa8">
 <link rel="icon" href="./app/icon.svg" type="image/svg+xml">
@@ -13,13 +13,14 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Cat Owner">
+<meta name="apple-mobile-web-app-title" content="Crazy Cat Lady">
 <link rel="stylesheet" href="./src/style.css">
 <!-- Lets the unbundled source run as-is (e.g. GitHub Pages serving the branch). Vite ignores this and bundles its own copy. -->
 <script type="importmap">
 { "imports": {
   "three": "https://cdn.jsdelivr.net/npm/three@0.187.0/build/three.module.js",
-  "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/"
+  "three/examples/jsm/": "https://cdn.jsdelivr.net/npm/three@0.187.0/examples/jsm/",
+  "trystero": "https://cdn.jsdelivr.net/npm/trystero@0.27.0/+esm"
 } }
 </script>
 </head>
@@ -38,6 +39,7 @@
 <div id="crosshair" class="hidden"></div>
 <div id="prompt" class="hidden"></div>
 <div id="toasts"></div>
+<div id="coop-chip" class="chip hidden" title="Copy the invite link"><span id="coop-status"></span> · <b id="coop-chip-code"></b></div>
 <div id="toolbar" class="hidden"></div>
 
 <div id="card" class="panel hidden">
@@ -67,15 +69,37 @@
 
 <div id="menu" class="overlay">
   <div class="panel big">
-    <h1>🐾 Cat Owner 3D</h1>
+    <h1>🐾 Crazy Cat Lady</h1>
     <p class="tag">Walk around your home and look after your cats.</p>
     <div id="menu-main">
       <button id="btn-continue" class="primary hidden">Continue</button>
       <button id="btn-play" class="primary">Play</button>
+      <button id="btn-coop">👫 Play together</button>
       <button id="btn-how">How to play</button>
       <button id="btn-install" class="hidden">⬇️ Install app</button>
       <p id="ios-install" class="tiny hidden">To install on iPhone or iPad: tap Share, then <b>Add to Home Screen</b>.</p>
       <p id="save-info" class="tiny hidden"></p>
+    </div>
+    <div id="coop" class="hidden">
+      <h2>👫 Play together</h2>
+      <label class="coop-name">Your name <input id="coop-name" maxlength="14" spellcheck="false" placeholder="Player"></label>
+      <div class="coop-box">
+        <b>Host</b>
+        <p>You play your own saved game, and get a link to send a friend.</p>
+        <button id="btn-host" class="primary">Host a game</button>
+      </div>
+      <div class="coop-box">
+        <b>Join</b>
+        <p>Got an invite link? Just open it. Or type the code here:</p>
+        <input id="coop-code" maxlength="12" spellcheck="false" autocomplete="off" placeholder="CODE"><button id="btn-join">Join</button>
+      </div>
+      <p id="coop-msg" class="coop-msg"></p>
+      <button id="coop-back">Back</button>
+    </div>
+    <div id="joining" class="hidden">
+      <h2>👫 Joining…</h2>
+      <p id="joining-text" class="tag"></p>
+      <button id="joining-cancel">Cancel</button>
     </div>
     <div id="how" class="hidden">
       <ul>
@@ -92,6 +116,7 @@
         <li><b>E</b> on a chair or the sofa: sit down · on the TV: switch channels · on a picture frame: add your own photo</li>
         <li>Cats stay in by day. At night, if a door is open and you're outside, they may go out to roam — mind the road!</li>
         <li>Your game saves automatically. <b>M</b> shows a map where you can click any cat</li>
+        <li><b>👫 Play together:</b> host your home and send a friend the link. They help in your game; their own save is left alone</li>
       </ul>
       <button id="btn-back">Back</button>
     </div>
@@ -99,10 +124,17 @@
   </div>
 </div>
 
-<div id="rotate" class="overlay"><div class="panel big"><div style="font-size:54px">📱↻</div><h2>Turn your phone sideways</h2><p class="tag">Cat Owner 3D plays in landscape.</p></div></div>
+<div id="rotate" class="overlay"><div class="panel big"><div style="font-size:54px">📱↻</div><h2>Turn your phone sideways</h2><p class="tag">Crazy Cat Lady plays in landscape.</p></div></div>
 
 <div id="pause" class="overlay hidden">
-  <div class="panel big"><h2>Paused</h2>
+  <div class="panel big"><h2 id="pause-title">Paused</h2>
+    <div id="pause-coop" class="hidden">
+      <p id="pause-coop-status" class="coop-status"></p>
+      <div id="invite-row">
+        <p class="tiny-strong">Send this link to a friend so they can join you · code <b id="invite-code"></b></p>
+        <div class="invite"><input id="invite-link" readonly><button id="invite-copy" class="primary">Copy link</button></div>
+      </div>
+    </div>
     <button id="btn-resume" class="primary">Resume</button>
     <button id="btn-stats">📊 Stats</button>
     <button id="btn-quit">💾 Save &amp; quit</button>

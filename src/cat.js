@@ -26,7 +26,7 @@ export function makeIcon(ch, size = 0.22) {
   const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTex(ch), transparent: true, depthWrite: false, depthTest: false }));
   s.scale.set(size, size, 1); s.renderOrder = 20; return s;
 }
-function nameTex(name) {
+export function nameTex(name) {
   const c = document.createElement('canvas'); c.width = 384; c.height = 96;
   const g = c.getContext('2d');
   g.font = 'bold 54px "Trebuchet MS", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
@@ -40,6 +40,9 @@ const shadowTex = (() => {
   const gr = g.createRadialGradient(32, 32, 2, 32, 32, 32); gr.addColorStop(0, 'rgba(0,0,0,0.55)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
   g.fillStyle = gr; g.fillRect(0, 0, 64, 64); return new THREE.CanvasTexture(c);
 })();
+
+/** you, plus a co-op friend if one is here */
+const players = (G) => (G.others?.length ? [G.player, ...G.others] : [G.player]);
 
 let nextId = 1;
 export const getNextId = () => nextId;
@@ -130,7 +133,7 @@ export class Cat {
     this.group.rotation.y = this.yaw;
     const s = this.size;
     this.shadow.scale.setScalar(0.62 * s);
-    this.shadow.position.y = 0.012 - this.y + (this.perch || this.jump ? this.y : 0);
+    this.shadow.position.y = 0.012 - this.y + (this.perch || this.jump || this.netPJ ? this.y : 0);
     this.label.position.set(0, 0.55 * s + 0.2, 0);
     this.mapDot.position.set(0, 6 - this.y, 0);
   }
@@ -525,14 +528,14 @@ export class Cat {
       case 'carried': {
         // in your arms, just below your view: lean back and look down to see them
         mode = this.patT > 0 ? 'purrLie' : (this.sleeping ? 'sleep' : 'loaf');
-        const P = G.player, fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw);
+        const P = this.carrier ?? G.player, fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw);
         this.x = P.eye.x + fx * 0.5; this.z = P.eye.z + fz * 0.5; this.y = P.eye.y - 0.42;
         this.yaw = P.yaw - Math.PI / 2;
         this.carryT += dt;
         if (this.patT > 0) { this.affection = Math.min(100, this.affection + dt * 0.04); this.stress = Math.max(0, this.stress - dt * 0.05); }
         // cats only put up with being held for so long (less if they don't know you well, or need something)
         const limit = this.hungry || this.needPoop ? 4 : this.affection > 50 ? 45 : 20;
-        if (this.carryT > limit && this.patT <= 0) G.putDownCat?.(true);
+        if (this.carryT > limit && this.patT <= 0) G.putDownCat?.(true, this.carrier);
         break;
       }
       case 'watchTV': {
@@ -630,8 +633,10 @@ export class Cat {
         const dx = this.x - c.x, dz = this.z - c.z, d = Math.hypot(dx, dz);
         if (d < 0.3 && d > 0.001 && this.act !== 'fight' && this.act !== 'play') { this.x += (dx / d) * (0.3 - d) * 0.4; this.z += (dz / d) * (0.3 - d) * 0.4; pushed = true; }
       }
-      const P = G.player.pos, dx = this.x - P.x, dz = this.z - P.z, d = Math.hypot(dx, dz);
-      if (d < 0.5 && d > 0.001 && this.patT <= 0 && this.act !== 'fight') { this.x += (dx / d) * (0.5 - d) * 0.35; this.z += (dz / d) * (0.5 - d) * 0.35; pushed = true; }
+      for (const pl of players(G)) {   // you (and a co-op friend) gently push cats out of the way
+        const P = pl.pos, dx = this.x - P.x, dz = this.z - P.z, d = Math.hypot(dx, dz);
+        if (d < 0.5 && d > 0.001 && this.patT <= 0 && this.act !== 'fight') { this.x += (dx / d) * (0.5 - d) * 0.35; this.z += (dz / d) * (0.5 - d) * 0.35; pushed = true; }
+      }
       if (pushed) W.collide(this, 0.17, true);
       // never slip through an outside wall: inside <-> outside only through an open door (or a window jump)
       if (W.inHouse(this.prev.x, this.prev.z) !== W.inHouse(this.x, this.z) && !W.passable(this.prev, this)) { this.x = this.prev.x; this.z = this.prev.z; }
@@ -648,10 +653,60 @@ export class Cat {
       }
     }
 
-    let look = null;
-    const dp = Math.hypot(G.player.pos.x - this.x, G.player.pos.z - this.z);
-    if (!this.sleeping && !this.dead && dp < 4.5 && this.affection > 25) look = G.player.eye;
-    this.model.update(dt, { mode, speed: speedAnim, look, pregnant: this.pregnant, purr: this.patT > 0 ? 1 : 0 });
+    this.speedAnim = speedAnim;
+    this.model.update(dt, { mode, speed: speedAnim, look: this.lookTarget(), pregnant: this.pregnant, purr: this.patT > 0 ? 1 : 0 });
+    this.syncTransform();
+    this.updateIcon();
+  }
+
+  /** the nearest player's eyes, if they're close and this cat likes people */
+  lookTarget() {
+    if (this.sleeping || this.dead || this.affection <= 25) return null;
+    let best = null, bd = 4.5;
+    for (const pl of players(this.G)) { const d = Math.hypot(pl.pos.x - this.x, pl.pos.z - this.z); if (d < bd) { bd = d; best = pl.eye; } }
+    return best;
+  }
+
+  // ------------------------------------------------------------ co-op
+  /** host: the moving parts, sent ~10 times a second */
+  netFast() {
+    const cb = this.act === 'carried' ? (this.carrier?.remote ? 'g' : 'h') : '';
+    return [this.id, +this.x.toFixed(3), +this.y.toFixed(3), +this.z.toFixed(3), +this.yaw.toFixed(3), this.mode, +(this.speedAnim || 0).toFixed(2),
+      this.act, this.patT > 0 ? 1 : 0, this.scaredT > 0 ? 1 : 0, this.fighting ? 1 : 0, cb, this.perch || this.jump ? 1 : 0];
+  }
+  /** guest: take the host's moving parts */
+  applyFast(a) {
+    [, this.tx, this.ty, this.tz, this.tyaw, this.mode, this.speedAnim, this.act] = a;
+    this.patT = a[8] ? 0.5 : 0; this.scaredT = a[9] ? 1 : 0; this.fighting = !!a[10]; this.cb = a[11]; this.netPJ = !!a[12];
+  }
+  /** guest: take the host's slower-changing fields (needs, name, age...) */
+  applySaved(d) {
+    for (const k of SAVED) {
+      if (k === 'id' || k === 'yaw' || d[k] === undefined) continue;
+      if (k === 'name') { if (d.name !== this.name) this.setName(d.name); continue; }
+      this[k] = d[k];
+    }
+  }
+  /** guest: no AI here, just glide to where the host says this cat is and play its animation */
+  puppet(dt) {
+    const G = this.G;
+    if (this.cb === 'g') {   // in my own arms: follow my camera without any network lag
+      const P = G.player, fx = -Math.sin(P.yaw), fz = -Math.cos(P.yaw);
+      this.x = P.eye.x + fx * 0.5; this.z = P.eye.z + fz * 0.5; this.y = P.eye.y - 0.42; this.yaw = P.yaw - Math.PI / 2;
+    } else if (this.tx !== undefined) {
+      const far = Math.hypot(this.tx - this.x, this.tz - this.z) > 2.5, k = far ? 1 : Math.min(1, dt * 12);
+      this.x += (this.tx - this.x) * k; this.y += (this.ty - this.y) * k; this.z += (this.tz - this.z) * k;
+      let da = this.tyaw - this.yaw; while (da > Math.PI) da -= 6.283; while (da < -Math.PI) da += 6.283;
+      this.yaw += da * k;
+    }
+    this.model.setAge(this.age);
+    this.mewT -= dt;
+    if (this.mewT <= 0) {
+      this.mewT = rnd(10, 30);
+      const near = Math.hypot(G.player.pos.x - this.x, G.player.pos.z - this.z);
+      if (!this.sleeping && !this.dead && near < 8) meow(this.pitch(), clamp(0.5 - near / 18, 0.05, 0.4) * (this.hungry ? 1.5 : 1), this.age < 2 ? 0.7 : 1);
+    }
+    this.model.update(dt, { mode: this.mode || 'stand', speed: this.speedAnim || 0, look: this.lookTarget(), pregnant: this.pregnant, purr: this.patT > 0 ? 1 : 0 });
     this.syncTransform();
     this.updateIcon();
   }

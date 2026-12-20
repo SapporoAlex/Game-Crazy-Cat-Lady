@@ -1,4 +1,4 @@
-# Cat Owner 3D
+# Crazy Cat Lady
 
 A 3D, first‑person remake of the 2D *Cat Owner* game. Walk around your house and garden and look after your cats.
 The cat is authored in **Blender** (headless Python script in `tools/`); the house, garden and street are built in code (`src/house.js`, `src/yard.js`) and everything is rendered with **Three.js**.
@@ -18,6 +18,28 @@ WASD move · Shift run · mouse look (click the canvas; if pointer‑lock is una
 - Phones play in landscape; held upright they show a "turn your phone sideways" screen. Tablets work either way.
 - **Install**: the game is a web app (`app/manifest.webmanifest`, `sw.js`). Chrome/Edge show an install icon in the address bar and an **Install app** button on the title screen; on Android use *Add to Home screen*; on iPhone/iPad tap Share → *Add to Home Screen*. Installed, it opens full screen and can start offline once it has been played online (videos still need a connection).
 - Icons live in `app/` and are drawn from `app/icon.svg`.
+
+## Play together (two-player co-op)
+
+Two people can look after the same house, each in their own browser, on any device. The game still runs from GitHub Pages: there is no game server. The two browsers connect **peer to peer over WebRTC**. They find each other through free public [Nostr](https://nostr.com) relays, using the [trystero](https://github.com/dmotz/trystero) library, which is loaded from jsDelivr through the import map in `index.html` (Vite bundles it from `node_modules` instead).
+
+**Inviting a friend**
+1. On the title screen choose **👫 Play together → Host a game**. You play your own saved game (or start a new one).
+2. The pause screen shows an invite link such as `https://<user>.github.io/Game-Crazy-Cat-Lady/?room=K7QM2X` and its code. **Copy link** copies it; on phones it opens the share sheet. The chip under the clock also copies it, and shows whether your friend is there yet.
+3. Your friend opens the link and joins straight away. They can also type the code under **Play together → Join**.
+
+**How it works**
+- The **host** runs the simulation and owns the save. About 10 times a second it sends a snapshot: cat positions, poses and moods, the bowl, the bag, the doors, the TV channel, the time of day and the paused state. Twice a second it also sends the slower things: the cats' needs, names and ages, poops, newspapers and graves. The guest's screen glides between snapshots.
+- The **guest** runs no cat AI and **never saves**: their own single-player save is left as it was. What they do is sent to the host, who carries it out: patting, kibble, medicine, the spray bottle, the matchmaker, scooping, E on doors, the bowl, the tray, the TV and the adoption carrier, Q to pick up and put down cats, renaming and burying cats, and recycling the newspaper. Messages about the guest's own actions go to the guest; news from the house (fights, kittens, nightfall) reaches both players.
+- The guest's photo frames, the laptop, sitting down and the map stay local to the guest.
+- Each player sees the other as a little old lady with wild grey hair and a name tag: the host in a light blue dress, the guest in light green. She faces where that player looks, bobs as she walks, holds their tool, carries cats in both arms and sits down with them.
+- If the host quits or loses connection, the guest gets a message and goes back to the menu. If the guest leaves, the host carries on alone, and the same link still works for rejoining. When the host pauses, the house pauses for both players.
+
+**Limits**
+- Most home and mobile networks connect directly. Strict networks (some offices, schools and mobile carriers, roughly **1 connection in 10**) block direct peer-to-peer links. These players see "Couldn't find game…" or "Couldn't connect" unless a **TURN relay** is configured. To add one, put its address in `TURN_SERVERS` at the top of `src/net.js`, for example `[{ urls: 'turn:turn.example.com:3478', username: '…', credential: '…' }]`, using a TURN provider's free tier or your own [coturn](https://github.com/coturn/coturn) server.
+- Co-op needs an internet connection and a secure page (https, or localhost while developing).
+- Browsers slow down hidden tabs, so the host should keep the game on screen. If the host switches away, the house stops for both players.
+- To try it alone, open the invite link in a second tab or window.
 
 ## Care loop
 - **Feed**: fill the bowl in the kitchen. The kibble bag refills every morning with one portion per cat. Hungry cats walk to the bowl; hand‑feed with the kibble tool.
@@ -46,7 +68,7 @@ WASD move · Shift run · mouse look (click the canvas; if pointer‑lock is una
 - **Houseplants**: water them with the spray bottle (4) — hold click on a plant for a moment. Left a week (7 game days) without water a plant turns brown; brown for two more weeks and it dies. E clears a dead plant away, E again plants a new cutting, which grows back to full size over four weeks (it still needs watering). A game day is about 4¾ minutes, so a week is just over half an hour of play.
 
 ## Saving
-The game saves to the browser's localStorage automatically (every 20 s, at dawn, on pause and when you leave the page). Use **Continue** on the menu to carry on.
+The game saves to the browser's localStorage automatically (every 20 s, at dawn, on pause and when you leave the page). Use **Continue** on the menu to carry on. A co-op guest never saves: the host's browser keeps the shared game.
 
 ## Rebuilding the cat model
 `npm run models` (needs Blender on PATH and Python with numpy + scikit-image). Output goes to `public/models/cat.glb`.
