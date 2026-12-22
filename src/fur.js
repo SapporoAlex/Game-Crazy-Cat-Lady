@@ -15,6 +15,9 @@ export const SHELLS = 10;
 const FUR_LEN = 0.0062;
 
 const cache = new Map();
+/** full-moon cats dissolve together at sunrise: 1 = solid, 0 = gone */
+export const undeadFade = { value: 1 };
+const solid = { value: 1 };
 
 function applyFurShader(mat, uniforms) {
   mat.onBeforeCompile = (shader) => {
@@ -29,7 +32,7 @@ function applyFurShader(mat, uniforms) {
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uShell; uniform vec3 uBase; uniform vec3 uStripe; uniform vec3 uBelly;
-        uniform float uStripeAmt; uniform float uDens; uniform float uFlat; uniform float uGray;
+        uniform float uStripeAmt; uniform float uDens; uniform float uFlat; uniform float uGray; uniform float uRot; uniform float uFade;
         varying vec3 vFPos; varying vec3 vFNorm;
         float h31(vec3 p){ p = fract(p*0.3183099+.1); p *= 17.0; return fract(p.x*p.y*p.z*(p.x+p.y+p.z)); }
         float vn(vec3 x){
@@ -40,11 +43,13 @@ function applyFurShader(mat, uniforms) {
       .replace('#include <color_fragment>', `#include <color_fragment>
         {
           vec3 p = vFPos;
+          if (uFade < 1.0 && h31(floor(vFPos * 260.0) + 3.7) > uFade) discard;
+          float rot = uRot > 0.0 ? smoothstep(0.52, 0.66, vn(p * 24.0 + 5.0)) * uRot : 0.0;
           vec3 cell = floor(p * uDens);
           float hh = h31(cell);
           if (uShell > 0.001) {
             float lenv = 0.45 + 0.55 * hh;
-            if (uShell > lenv) discard;
+            if (uShell > lenv || rot > 0.5) discard;
             vec3 fr = fract(p * uDens) - 0.5;
             if (length(fr) * 2.0 > 1.25 - uShell * 0.55) discard;
           }
@@ -61,6 +66,11 @@ function applyFurShader(mat, uniforms) {
             float face = smoothstep(0.02, 0.1, p.z) ;
             col = mix(col, vec3(0.78, 0.77, 0.75), clamp(uGray * sp * (0.45 + 0.4 * (1.0 - smoothstep(-0.2, 0.4, vFNorm.y))), 0.0, 0.85));
           }
+          if (uRot > 0.0) {   // drained of colour, with bald greenish patches
+            float lum = dot(col, vec3(0.3, 0.5, 0.2));
+            col = mix(col, vec3(lum * 0.72 + 0.1, lum * 0.85 + 0.14, lum * 0.7 + 0.1), 0.72);
+            col = mix(col, vec3(0.33, 0.38, 0.24) * (0.75 + 0.5 * n), rot);
+          }
           col *= mix(0.88 + 0.24 * hh, 1.0, uFlat);
           col *= mix(0.62, 1.12, uShell);
           diffuseColor.rgb = pow(col, vec3(2.2));
@@ -69,10 +79,10 @@ function applyFurShader(mat, uniforms) {
   mat.customProgramCacheKey = () => 'fur-shell';
 }
 
-export function furMaterial(coatName, shell, gray = 0) {
+export function furMaterial(coatName, shell, gray = 0, undead = false) {
   const flat = shell === 'flat';
   if (flat) shell = 0;
-  const key = coatName + ':' + shell + (flat ? 'f' : '') + ':g' + gray;
+  const key = coatName + ':' + shell + (flat ? 'f' : '') + ':g' + gray + (undead ? ':z' : '');
   if (cache.has(key)) return cache.get(key);
   const c = COATS[coatName];
   const uniforms = {
@@ -85,6 +95,8 @@ export function furMaterial(coatName, shell, gray = 0) {
     uDens: { value: 520 },
     uFlat: { value: flat ? 1 : 0 },
     uGray: { value: gray },
+    uRot: { value: undead ? 1 : 0 },
+    uFade: undead ? undeadFade : solid,
   };
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 });
   applyFurShader(m, uniforms);

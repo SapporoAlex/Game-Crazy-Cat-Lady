@@ -241,3 +241,108 @@ export function tvSound({ music, voice } = {}) {
     },
   };
 }
+
+// ---------------------------------------------------------------- full-moon night: spooky effects and a dance tune
+export function howl(vol = 0.16) {
+  if (!ctx || !enabled) return;
+  const t = ctx.currentTime, g = ctx.createGain(), f = ctx.createBiquadFilter();
+  f.type = 'lowpass'; f.frequency.value = 1100; f.connect(g); g.connect(master);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.5); g.gain.setValueAtTime(vol, t + 2.2); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.4);
+  for (const [type, k] of [['triangle', 1], ['sine', 2.01]]) {
+    const o = ctx.createOscillator(); o.type = type;
+    o.frequency.setValueAtTime(230 * k, t); o.frequency.exponentialRampToValueAtTime(470 * k, t + 0.7);
+    o.frequency.setValueAtTime(470 * k, t + 1.6); o.frequency.exponentialRampToValueAtTime(260 * k, t + 3.3);
+    o.connect(f); o.start(t); o.stop(t + 3.5);
+  }
+}
+export function thunder(vol = 0.5) {
+  if (!ctx || !enabled) return;
+  nb ??= noiseBuf();
+  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime;
+  s.buffer = nb; s.loop = true; f.type = 'lowpass'; f.frequency.setValueAtTime(420, t); f.frequency.exponentialRampToValueAtTime(70, t + 3);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.08); g.gain.exponentialRampToValueAtTime(vol * 0.35, t + 0.6); g.gain.exponentialRampToValueAtTime(vol * 0.6, t + 1.0); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.4);
+  s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + 3.5);
+}
+export function creak(vol = 0.12) {
+  if (!ctx || !enabled) return;
+  const t = ctx.currentTime, o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+  o.type = 'sawtooth'; f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 5;
+  o.frequency.setValueAtTime(38, t); o.frequency.linearRampToValueAtTime(74, t + 0.6); o.frequency.linearRampToValueAtTime(52, t + 1.3);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.1); g.gain.setValueAtTime(vol, t + 1.0); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.4);
+  o.connect(f); f.connect(g); g.connect(master); o.start(t); o.stop(t + 1.5);
+}
+export function buzz(vol = 0.06, dur = 0.12) {
+  if (!ctx || !enabled) return;
+  const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
+  o.type = 'square'; o.frequency.value = 100; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(master); o.start(t); o.stop(t + dur + 0.02);
+}
+
+// "Nine Lives, Back for More": an original minor-key monster-disco loop in D minor, all synthesised.
+export const TUNE_BPM = 116;
+export function spookTune() {
+  if (!ctx) return null;
+  nb ??= noiseBuf();
+  const out = ctx.createGain(); out.gain.value = 0; out.connect(master);
+  // a dusty echo for the organ and the ghostly lead
+  const wet = ctx.createDelay(1), fb = ctx.createGain(), wetF = ctx.createBiquadFilter();
+  wet.delayTime.value = 60 / TUNE_BPM * 0.75; fb.gain.value = 0.34; wetF.type = 'lowpass'; wetF.frequency.value = 1800;
+  wet.connect(wetF); wetF.connect(fb); fb.connect(wet); wetF.connect(out);
+  const nodes = new Set();
+  const run = (n, a, b) => { nodes.add(n); n.onended = () => nodes.delete(n); n.start(a); n.stop(b); };
+  const env = (g, t, v, dur, atk = 0.008) => { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(v, t + atk); g.gain.exponentialRampToValueAtTime(0.0001, t + dur); };
+  const tone = (type, n, t, dur, vol, cut = 3000, { atk, echo, q = 0.8, sweep = 1 } = {}) => {
+    const o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
+    o.type = type; o.frequency.value = NOTE(n);
+    f.type = 'lowpass'; f.Q.value = q; f.frequency.setValueAtTime(cut, t); f.frequency.exponentialRampToValueAtTime(cut * sweep, t + dur);
+    env(g, t, vol, dur, atk); o.connect(f); f.connect(g); g.connect(out); if (echo) g.connect(wet); run(o, t, t + dur + 0.03);
+  };
+  const kick = (t) => { const o = ctx.createOscillator(), g = ctx.createGain(); o.frequency.setValueAtTime(135, t); o.frequency.exponentialRampToValueAtTime(44, t + 0.12); env(g, t, 0.75, 0.24, 0.003); o.connect(g); g.connect(out); run(o, t, t + 0.26); };
+  const noise = (t, dur, vol, type, freq, q = 0.8) => { const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(); s.buffer = nb; f.type = type; f.frequency.value = freq; f.Q.value = q; env(g, t, vol, dur, 0.002); s.connect(f); f.connect(g); g.connect(out); nodes.add(s); s.onended = () => nodes.delete(s); s.start(t, Math.random() * 0.5); s.stop(t + dur + 0.02); };
+  const lead = (n, from, t, dur) => {   // a wobbling, sliding ghost of a voice
+    const o = ctx.createOscillator(), v = ctx.createOscillator(), vg = ctx.createGain(), g = ctx.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(NOTE(from), t); o.frequency.exponentialRampToValueAtTime(NOTE(n), t + 0.09);
+    v.frequency.value = 6; vg.gain.value = NOTE(n) * 0.014; v.connect(vg); vg.connect(o.frequency);
+    env(g, t, 0.13, dur, 0.05); o.connect(g); g.connect(out); g.connect(wet); run(o, t, t + dur + 0.05); run(v, t, t + dur + 0.05);
+  };
+  // Dm | Bb | Gm | A7
+  const ROOT = [38, 34, 31, 33], CH = [[62, 65, 69], [62, 65, 70], [58, 62, 67], [61, 64, 67]];
+  // bass: semitones above the root per 16th (null = rest)
+  const BASS = [0, null, null, 12, null, 0, 7, null, 0, null, 10, null, 12, 7, null, 3];
+  const BASS7 = [0, null, null, 12, null, 0, 7, null, 0, null, 10, null, 12, 7, null, 4];
+  const MEL = [   // [bar, 16th, note, length in 16ths]
+    [0, 0, 81, 5], [0, 6, 77, 2], [0, 8, 79, 3], [0, 12, 76, 4], [1, 0, 77, 6], [1, 8, 74, 6],
+    [2, 0, 79, 5], [2, 6, 82, 2], [2, 8, 81, 3], [2, 12, 79, 4], [3, 0, 76, 6], [3, 8, 73, 3], [3, 12, 76, 4]];
+  const s16 = 60 / TUNE_BPM / 4, t0 = ctx.currentTime + 0.15;
+  let step = 0, last = 74, stopped = false;
+  const schedule = () => {
+    // a tab that was asleep: skip what was missed instead of playing it all at once
+    const nowStep = Math.floor((ctx.currentTime - t0) / s16);
+    if (step < nowStep - 1) step = nowStep;
+    while (t0 + step * s16 < ctx.currentTime + 0.3) {
+      const t = t0 + step * s16, bar = Math.floor(step / 16), pos = step % 16, b4 = bar % 4, sect = Math.floor(bar / 4);
+      if (sect > 0 || bar >= 2) { if (pos % 4 === 0) kick(t); }
+      if (pos === 4 || pos === 12) { noise(t, 0.13, 0.32, 'bandpass', 1700); noise(t + 0.012, 0.16, 0.2, 'bandpass', 2300); }
+      noise(t, pos % 4 === 2 ? 0.09 : 0.025, pos % 4 === 2 ? 0.09 : 0.04, 'highpass', 8200);
+      const iv = (b4 === 3 ? BASS7 : BASS)[pos];
+      if (iv != null) { tone('sawtooth', ROOT[b4] + iv, t, s16 * 1.7, 0.3, 900, { q: 5, sweep: 0.3 }); tone('sine', ROOT[b4] + iv, t, s16 * 1.7, 0.25, 500); }
+      if (pos === 0) for (const n of CH[b4]) tone('square', n - 12, t, s16 * 15, 0.018, 700, { atk: 0.25 });                        // organ bed
+      if (sect > 0 && (pos === 3 || pos === 6 || pos === 14)) for (const n of CH[b4]) tone('sawtooth', n, t, s16 * 1.5, 0.05, 2600, { echo: pos === 14, sweep: 0.5 });
+      if (sect % 2 === 1) for (const [b, p, n, l] of MEL) if (b === b4 && p === pos) { lead(n, last, t, s16 * l * 1.05); last = n; }
+      if (sect % 4 === 3 && pos % 2 === 1) tone('triangle', CH[b4][(pos >> 1) % 3] + 24, t, s16 * 1.4, 0.035, 5000, { echo: true });  // music-box sparkle
+      step++;
+    }
+  };
+  const timer = setInterval(schedule, 60); schedule();
+  let vol = -1;
+  return {
+    /** beats since the tune started, for the dancers */
+    beat: () => Math.max(0, (ctx.currentTime - t0) / (s16 * 4)),
+    setVolume(v) { if (!stopped && v !== vol) { vol = v; out.gain.setTargetAtTime(v, ctx.currentTime, 0.15); } },
+    stop() {
+      if (stopped) return; stopped = true; clearInterval(timer);
+      out.gain.setTargetAtTime(0, ctx.currentTime, 0.12);
+      setTimeout(() => { for (const n of nodes) { try { n.stop(); } catch { /* done */ } } out.disconnect(); fb.disconnect(); }, 900);
+    },
+  };
+}

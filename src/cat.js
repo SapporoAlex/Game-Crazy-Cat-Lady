@@ -49,6 +49,7 @@ export const getNextId = () => nextId;
 export const setNextId = (n) => { nextId = Math.max(nextId, n); };
 
 // fields that are saved / restored
+const FIGHT_HURT = 4.2;   // health a cat loses per game hour of fighting
 const SAVED = ['id', 'name', 'sex', 'coat', 'age', 'health', 'hunger', 'energy', 'stress', 'affection', 'sick', 'hungry', 'sleeping', 'dead', 'injured',
   'pregnant', 'pregT', 'cooldown', 'fatherId', 'causeOfDeath', 'motherId', 'kittens', 'kittenIds', 'yaw', 'needPoop', 'poopHour', 'poopedToday', 'deathDay', 'baseSpeed'];
 
@@ -170,8 +171,10 @@ export class Cat {
     this.affection = Math.max(0, this.affection - 0.6);
     if (this.affection < 15) this.stress += 0.4;
     if (this.fighting) {
-      this.health -= rnd(1.5, 3.5); this.stress -= 2; this.energy -= 1;
-      if (this.stress < 4) G.endFight(this, false);
+      if (!this.partner?.undead) {   // (health goes down in updateFight, moment by moment)
+        this.stress -= 2; this.energy -= 1;
+        if (this.stress < 4) G.endFight(this, false);
+      }
     } else if (this.stress > 10 && !this.sleeping && !this.sick && this.age > 1.5 && Math.random() < 0.5) {
       G.startFight(this);
     }
@@ -799,6 +802,13 @@ export class Cat {
     return 'stretch';
   }
 
+  /** wounds can go bad: the longer the fight, the likelier the cat gets sick */
+  afterFight() {
+    const p = Math.min(0.35, 0.05 + (this.fightH ?? 0) * 0.05); this.fightH = 0;
+    if (this.dead || this.sick || Math.random() >= p) return;
+    this.sick = true;
+    this.G.toast(`${this.name} got sick from the scratches 🤒 — use the medicine!`, 'bad');
+  }
   updateFight(dt) {
     const o = this.partner;
     if (!o || o.dead || !this.fighting) { this.fighting = false; this.act = 'idle'; this.actT = 1; return 'stand'; }
@@ -806,6 +816,10 @@ export class Cat {
     this.fightT -= dt;
     if (this.fightT <= 0) { G.endFight(this, false); return 'stand'; }
     const mx = (this.x + o.x) / 2, mz = (this.z + o.z) / 2, d = Math.hypot(o.x - this.x, o.z - this.z);
+    // scratches and bites: about 4 health per game hour. Full-moon cats (spook.js) wear them down but never finish them off
+    const hurt = FIGHT_HURT * dt / HOUR;
+    if (!o.undead) this.health -= hurt; else if (this.health > 15) this.health = Math.max(15, this.health - hurt);
+    this.fightH = (this.fightH ?? 0) + (o.undead ? 0.4 : 1) * dt / HOUR;   // longer fight, more likely to fall ill: afterFight()
     this.fightAng += dt * 2.4;
     const lead = this.id < o.id;
     if (d > 0.7) {

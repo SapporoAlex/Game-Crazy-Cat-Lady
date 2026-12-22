@@ -39,7 +39,7 @@ const DEF = {
   bodyY: 0, bodyPitch: 0, bodyRoll: 0, headX: -0.05, headY: 0, headZ: 0,
   earZ: 0.0, earX: 0, tailBase: 0.45, tailCurl: 0.14, tailYaw: 0, tailSway: 0.25, tailSwaySpeed: 1.6,
   fuL: 0, fuR: 0, flL: 0, flR: 0, huL: 0, huR: 0, hlL: 0, hlR: 0,
-  legScaleF: 1, eyes: 1, pupil: 1, puff: 0, rootRollZ: 0, rootY: 0, breath: 1, headDrop: 0,
+  legScaleF: 1, eyes: 1, pupil: 1, puff: 0, rootRollZ: 0, rootY: 0, breath: 1, headDrop: 0, armL: 0, armR: 0,
 };
 const POSES = {
   stand: {},
@@ -167,19 +167,19 @@ export class CatModel {
     this.n.Head.scale.setScalar(hs);
   }
 
-  /** s: { mode, speed, look:Vector3|null, pregnant, purr, grow } */
+  /** s: { pose, snap (optional overrides), mode, speed, look:Vector3|null, pregnant, purr, grow } */
   update(dt, s) {
     this.t += dt;
     const n = this.n, c = this.cur;
     let mode = s.mode || 'stand';
-    const preset = { ...DEF, ...(POSES[mode] || {}) };
+    const preset = { ...DEF, ...(POSES[mode] || {}), ...(s.pose || {}) };
     const old = this.old;
     if (old > 0 && mode !== 'dead') {
       preset.bodyY -= 0.012 * old; preset.bodyPitch += 0.07 * old;
       preset.headX += 0.28 * old; preset.tailBase -= 0.5 * old; preset.tailCurl -= 0.1 * old; preset.tailSway *= 1 - 0.6 * old;
       preset.earZ += 0.18 * old; preset.eyes *= 1 - 0.25 * old; preset.breath += 0.8 * old;
     }
-    const k = 1 - Math.exp(-dt * (mode === 'fight' || mode === 'scared' ? 14 : 7));
+    const k = 1 - Math.exp(-dt * (s.snap ? s.snap : mode === 'fight' || mode === 'scared' ? 14 : 7));
     for (const key of KEYS) c[key] = lerp(c[key], preset[key], k);
 
     // gait
@@ -219,6 +219,7 @@ export class CatModel {
     };
     f('FL', c.fuL, c.flL, [gait.fuL, gait.flL]);
     f('FR', c.fuR, c.flR, [gait.fuR, gait.flR]);
+    this.legs.FL[0].rotation.z = c.armL; this.legs.FR[0].rotation.z = c.armR;
     f('HL', c.huL, c.hlL, [gait.huL, gait.hlL]);
     f('HR', c.huR, c.hlR, [gait.huR, gait.hlR]);
     // keep front legs stretched when body pitches up

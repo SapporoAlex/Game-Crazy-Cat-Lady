@@ -199,6 +199,25 @@ function makeGrave(r) {
   }
   return g;
 }
+// a red rose left when you pay your respects
+const roseMat = new THREE.MeshStandardMaterial({ color: 0xd3122f, roughness: 0.55, emissive: 0x5a0010, emissiveIntensity: 0.35 });
+const stemMat = new THREE.MeshStandardMaterial({ color: 0x2f7d3a, roughness: 0.8 });
+function makeRose() {
+  const g = new THREE.Group();
+  const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.005, 0.006, 0.2, 6), stemMat); stem.position.y = 0.1; g.add(stem);
+  for (const [y, a] of [[0.07, 0.4], [0.12, 3.4]]) {
+    const l = new THREE.Mesh(new THREE.SphereGeometry(1, 8, 6), stemMat); l.scale.set(0.032, 0.006, 0.014);
+    l.position.set(Math.cos(a) * 0.028, y, Math.sin(a) * 0.028); l.rotation.set(0, -a, 0.5); g.add(l);
+  }
+  const bud = new THREE.Mesh(new THREE.SphereGeometry(0.022, 12, 10), roseMat); bud.position.y = 0.215; g.add(bud);
+  for (let i = 0; i < 8; i++) {   // two rings of petals
+    const a = i * 0.785 * 2 + (i > 3 ? 0.785 : 0), r = i > 3 ? 0.026 : 0.017;
+    const p = new THREE.Mesh(new THREE.SphereGeometry(0.02, 8, 6), roseMat); p.scale.set(1, 1.1, 0.4);
+    p.position.set(Math.cos(a) * r, i > 3 ? 0.207 : 0.221, Math.sin(a) * r); p.rotation.y = Math.PI / 2 - a; g.add(p);
+  }
+  g.position.set(0.06, 0, 0.12); g.rotation.set(0.12, 0.3, -0.16);
+  return g;
+}
 export class Graves {
   constructor(scene, slots) { this.scene = scene; this.slots = slots; this.list = []; }
   slotFor(i) {
@@ -212,9 +231,17 @@ export class Graves {
     this.scene.add(m);
     const g = { ...r, x: s.x, z: s.z, mesh: m };
     this.list.push(g);
+    if (g.flower) this.setFlower(g, g.flower);
     return g;
   }
+  /** leave a rose on a grave on this day (0 takes it away) */
+  setFlower(g, day) {
+    if (day) { g.flower = day; if (!g.rose) { g.rose = makeRose(); g.mesh.add(g.rose); } }
+    else { delete g.flower; if (g.rose) { g.mesh.remove(g.rose); delete g.rose; } }
+  }
+  /** the first cat you lost */
+  get first() { return this.list.reduce((a, g) => (!a || g.day < a.day ? g : a), null); }
   clear() { for (const g of this.list) this.scene.remove(g.mesh); this.list = []; }
-  toJSON() { return this.list.map(({ mesh, x, z, ...r }) => r); }
+  toJSON() { return this.list.map(({ mesh, rose, x, z, ...r }) => r); }
   load(arr) { this.clear(); for (const r of arr ?? []) this.add(r); }
 }

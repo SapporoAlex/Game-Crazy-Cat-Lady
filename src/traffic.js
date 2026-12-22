@@ -11,9 +11,9 @@ const hub = new THREE.MeshStandardMaterial({ color: 0xcfd3d8, roughness: 0.3, me
 const head = new THREE.MeshStandardMaterial({ color: 0xffffee, emissive: 0xfff2c0, emissiveIntensity: 0.3 });
 const tail = new THREE.MeshStandardMaterial({ color: 0xaa2222, emissive: 0xff2a2a, emissiveIntensity: 0.3 });
 
-function makeCar() {
+function makeCar(color = Math.floor(Math.random() * COLORS.length)) {
   const g = new THREE.Group();
-  const paint = new THREE.MeshStandardMaterial({ color: COLORS[Math.floor(Math.random() * COLORS.length)], roughness: 0.35, metalness: 0.3 });
+  const paint = new THREE.MeshStandardMaterial({ color: COLORS[color], roughness: 0.35, metalness: 0.3 });
   const body = new THREE.Mesh(new RoundedBoxGeometry(3.8, 0.62, 1.66, 3, 0.18), paint); body.position.y = 0.55; g.add(body);
   const cab = new THREE.Mesh(new RoundedBoxGeometry(2.0, 0.6, 1.5, 3, 0.2), paint); cab.position.set(-0.25, 1.08, 0); g.add(cab);
   const win = new THREE.Mesh(new RoundedBoxGeometry(2.04, 0.42, 1.54, 2, 0.12), glass); win.position.set(-0.25, 1.1, 0); g.add(win);
@@ -29,31 +29,72 @@ function makeCar() {
 }
 
 export class Traffic {
-  constructor(scene, road) { this.scene = scene; this.road = road; this.cars = []; this.timer = 3; }
+  constructor(scene, road) { this.scene = scene; this.road = road; this.cars = []; this.timer = 3; this.nextId = 1; }
 
   spawn() {
     const dir = Math.random() < 0.5 ? 1 : -1;
-    const mesh = makeCar();
-    const car = { mesh, dir, z: dir > 0 ? this.road.lanes[0] : this.road.lanes[1], x: -dir * 45, v: rnd(7, 10), warned: new Set() };
+    // not on top of one that's still waiting back there
+    if (this.cars.some((o) => o.dir === dir && o.x * dir < -36)) return;
+    const v = rnd(7, 10);
+    this.add({ id: this.nextId++, dir, x: -dir * 45, v, cruise: v, color: Math.floor(Math.random() * COLORS.length) });
+  }
+  add(o) {
+    const { dir } = o, mesh = makeCar(o.color);
+    const car = { ...o, mesh, z: dir > 0 ? this.road.lanes[0] : this.road.lanes[1], warned: new Set(), honkT: 0 };
     mesh.rotation.y = dir > 0 ? 0 : Math.PI;
     mesh.position.set(car.x, 0, car.z);
     this.scene.add(mesh); this.cars.push(car);
+    return car;
+  }
+  /** drivers stop for people on the road, and for the car in front */
+  drive(c, dt, people) {
+    let gap = 1e9;
+    for (const P of people) {
+      const ahead = (P.pos.x - c.x) * c.dir - 1.9;
+      if (Math.abs(P.pos.z - c.z) < 1.35 && ahead > -3.6 && ahead < 11) {
+        gap = Math.min(gap, ahead - 1.0);
+        c.honkT -= dt;
+        if (c.honkT <= 0) { c.honkT = rnd(2.5, 4.5); honk(); }
+      }
+    }
+    for (const o of this.cars) if (o !== c && o.dir === c.dir) { const ahead = (o.x - c.x) * c.dir; if (ahead > 0) gap = Math.min(gap, ahead - 5); }
+    const want = Math.min(c.cruise, Math.sqrt(2 * 9 * Math.max(0, gap)));   // the speed it can still stop from
+    c.v = want < c.v ? Math.max(want, c.v - 22 * dt) : Math.min(want, c.v + 4 * dt);
+  }
+  /** you can't walk through a car, and one never hurts you: it nudges you aside */
+  push(pos, r = 0.3) {
+    for (const c of this.cars) {
+      const dx = pos.x - c.x, dz = pos.z - c.z, px = 1.9 + r - Math.abs(dx), pz = 0.83 + r - Math.abs(dz);
+      if (px <= 0 || pz <= 0) continue;
+      if (px < pz) pos.x += Math.sign(dx || 1) * px; else pos.z += Math.sign(dz || 1) * pz;
+    }
+  }
+  net() { return this.cars.map((c) => [c.id, +c.x.toFixed(2), +c.v.toFixed(1), c.dir, c.color]); }
+  applyNet(rows) {
+    if (!rows) return;
+    for (const [id, x, v, dir, color] of rows) {
+      const c = this.cars.find((o) => o.id === id) ?? this.add({ id, x, v, dir, color, cruise: v });
+      c.v = v; c.netX = x;
+    }
+    for (let i = this.cars.length - 1; i >= 0; i--) if (!rows.some((r) => r[0] === this.cars[i].id)) { this.scene.remove(this.cars[i].mesh); this.cars.splice(i, 1); }
   }
 
-  update(dt, G) {
-    this.timer -= dt;
+  update(dt, G, guest = false) {
+    if (!guest) this.timer -= dt;
     if (this.timer <= 0) { this.spawn(); this.timer = G.isNight ? rnd(14, 30) : rnd(5, 14); }
     const lights = G.isNight ? 2.5 : 0.3;
     head.emissiveIntensity = lights; tail.emissiveIntensity = lights * 0.6;
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
+      if (!guest) this.drive(c, dt, G.title ? [] : [G.player, ...(G.others ?? [])]);
       c.x += c.dir * c.v * dt;
+      if (guest) { c.netX += c.dir * c.v * dt; c.x += (c.netX - c.x) * Math.min(1, dt * 8); }
       c.mesh.position.x = c.x;
       for (const k of c.mesh.children) if (k.geometry?.type === 'CylinderGeometry') k.rotation.y -= c.dir * c.v * dt / 0.34;
-      for (const cat of G.cats) {
+      if (!guest) for (const cat of G.cats) {
         if (cat.dead || cat.jump || cat.y > 0.3) continue;
         const ahead = (cat.x - c.x) * c.dir, dz = Math.abs(cat.z - c.z);
-        if (dz < 1.05 && ahead > -2.0 && ahead < 2.0) { cat.hitByCar(c); continue; }
+        if (c.v > 2 && dz < 1.05 && ahead > -2.0 && ahead < 2.0) { cat.hitByCar(c); continue; }
         // cats in the lane get one chance to notice an approaching car
         if (dz < 1.6 && ahead > 2 && ahead < 9 && !c.warned.has(cat)) {
           c.warned.add(cat);
@@ -61,8 +102,8 @@ export class Traffic {
           if (Math.random() < 0.6) cat.dodgeCar(c);
         }
       }
-      if (Math.abs(c.x) > 50) { this.scene.remove(c.mesh); this.cars.splice(i, 1); }
+      if (!guest && Math.abs(c.x) > 50) { this.scene.remove(c.mesh); this.cars.splice(i, 1); }
     }
   }
-  clear() { for (const c of this.cars) this.scene.remove(c.mesh); this.cars = []; }
+  clear() { for (const c of this.cars) this.scene.remove(c.mesh); this.cars = []; this.timer = 3; }
 }

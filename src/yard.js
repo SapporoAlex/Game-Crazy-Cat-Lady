@@ -107,14 +107,15 @@ export function buildYard(B) {
   B.box(2.1, 10.05, 0.25, 0.45, 1.0, 0.24, 'Mailbox', { bevel: 0.06 });
   B.box(2.25, 9.95, 0.02, 0.05, 1.12, 0.2, 'Red', { bevel: 0 });
   B.solid(2.1, 10.05, 0.3, 0.45, { name: 'mailbox', cat: true });
-  // picket fence with a (closed) gate - cats slip through, people don't
+  // picket fence with the gate standing open onto the street
   picketRun(B, LOT.z1, LOT.x0, 0.45);
   picketRun(B, LOT.z1, 1.55, LOT.x1);
-  for (let x = 0.5; x < 1.5; x += 0.13) B.box(x, LOT.z1, 0.09, 0.03, 0.05, 0.85, 'Picket', { bevel: 0.01 });
-  B.box(1.0, LOT.z1 + 0.03, 1.05, 0.03, 0.2, 0.07, 'Picket', { bevel: 0 });
-  B.box(1.0, LOT.z1 + 0.03, 1.05, 0.03, 0.62, 0.07, 'Picket', { bevel: 0 });
+  for (let z = LOT.z1 - 0.12; z > LOT.z1 - 1.1; z -= 0.13) B.box(0.42, z, 0.03, 0.09, 0.05, 0.85, 'Picket', { bevel: 0.01 });
+  for (const y of [0.2, 0.62]) B.box(0.39, LOT.z1 - 0.55, 0.03, 1.05, y, 0.07, 'Picket', { bevel: 0 });
+  B.solid(0.4, LOT.z1 - 0.55, 0.06, 1.05, { cat: true, name: 'gate' });
   for (const gx of [0.42, 1.58]) B.box(gx, LOT.z1, 0.1, 0.1, 0, 1.0, 'Picket', { bevel: 0.02 });
-  B.solid(0, LOT.z1, 20, 0.1, { cat: true, name: 'picket' });
+  B.solid(-4.79, LOT.z1, 10.42, 0.1, { cat: true, name: 'picket' });
+  B.solid(5.79, LOT.z1, 8.42, 0.1, { cat: true, name: 'picket' });
 
   // ------------------------------------------------------------ sides: gravel paths to the front
   for (const sx of [-8.6, 8.6]) {
@@ -132,6 +133,7 @@ export function buildYard(B) {
     const c = sx * 12.2;
     B.box(c, -2.4, 4.2, 25.6, 0, 1.9, 'Hedge', { bevel: 0.25, segs: 3 });
     B.solid(c, -2.4, 4.4, 25.6, { name: 'hedge' });
+    B.solid(sx * 15.2, -2.35, 1.8, 25.5, { name: 'hedge' });   // nobody goes round the back of the neighbours'
   }
 
   // ------------------------------------------------------------ back garden

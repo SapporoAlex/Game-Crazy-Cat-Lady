@@ -174,8 +174,30 @@ export async function loadWorld(scene) {
   starGeo.setAttribute('position', new THREE.Float32BufferAttribute(sp, 3));
   const stars = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 1.4, sizeAttenuation: false, transparent: true, opacity: 0, fog: false, depthWrite: false }));
   scene.add(stars);
-  const moon = new THREE.Mesh(new THREE.SphereGeometry(4, 16, 12), new THREE.MeshBasicMaterial({ color: 0xf4f1e0, fog: false }));
+  // the moon: lit from one side according to its phase (0 = full, 0.5 = new)
+  const moonU = { uPhase: { value: 0 }, uSky: { value: new THREE.Color() } };
+  const moon = new THREE.Mesh(new THREE.SphereGeometry(7, 40, 28), new THREE.ShaderMaterial({
+    uniforms: moonU,
+    vertexShader: 'varying vec3 vN; varying vec3 vP; varying vec3 vF; void main(){ vN = normalMatrix * normal; vP = normal; vF = -(modelViewMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `uniform float uPhase; uniform vec3 uSky; varying vec3 vN; varying vec3 vP; varying vec3 vF;
+      float h(vec3 p){ p = fract(p * 0.318 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+      float vn(vec3 x){ vec3 i = floor(x), f = fract(x); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(mix(h(i), h(i + vec3(1,0,0)), f.x), mix(h(i + vec3(0,1,0)), h(i + vec3(1,1,0)), f.x), f.y),
+                   mix(mix(h(i + vec3(0,0,1)), h(i + vec3(1,0,1)), f.x), mix(h(i + vec3(0,1,1)), h(i + vec3(1,1,1)), f.x), f.y), f.z); }
+      void main(){
+        float a = uPhase * 6.28318;
+        vec3 F = normalize(vF), R = normalize(cross(vec3(0.0, 1.0, 0.0), F));   // as seen from here, wherever it is in view
+        float lit = smoothstep(-0.04, 0.12, dot(normalize(vN), F * cos(a) - R * sin(a)));
+        float seas = smoothstep(0.45, 0.7, vn(vP * 2.4 + 4.0) * 0.7 + vn(vP * 7.0) * 0.3);
+        vec3 c = vec3(1.0, 0.97, 0.86) * (1.0 - 0.26 * seas);
+        gl_FragColor = vec4(mix(uSky + vec3(0.012, 0.014, 0.02), c, lit), 1.0);
+        #include <colorspace_fragment>
+      }` }));
   scene.add(moon);
+  const haloC = document.createElement('canvas'); haloC.width = haloC.height = 128;
+  { const g = haloC.getContext('2d'), gr = g.createRadialGradient(64, 64, 12, 64, 64, 64); gr.addColorStop(0, 'rgba(205,220,255,0.75)'); gr.addColorStop(0.35, 'rgba(160,185,255,0.2)'); gr.addColorStop(1, 'rgba(140,170,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); }
+  const moonHalo = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(haloC), transparent: true, depthWrite: false, fog: false, blending: THREE.AdditiveBlending }));
+  moonHalo.scale.setScalar(52); scene.add(moonHalo);
 
   // lights
   const pls = [];
@@ -227,8 +249,10 @@ export async function loadWorld(scene) {
   const cols = info.colliders;
   function clampBounds(pos, r, who) {
     if (who === 'player') {
-      pos.x = Math.max(LOT.x0 + 0.12 + r, Math.min(LOT.x1 - 0.12 - r, pos.x));
-      pos.z = Math.max(LOT.z0 + 0.12 + r, Math.min(LOT.z1 - 0.12 - r, pos.z));
+      // the lot, and through the gate the street: both pavements, and a little way past the house each side (same as the cats)
+      const mx = pos.z > LOT.z1 ? 15.5 : LOT.x1 - 0.12 - r;
+      pos.x = Math.max(-mx, Math.min(mx, pos.x));
+      pos.z = Math.max(LOT.z0 + 0.12 + r, Math.min(19.5, pos.z));
     } else {
       pos.x = Math.max(-15.5, Math.min(15.5, pos.x));
       pos.z = Math.max(LOT.z0 + 0.1 + r, Math.min(19.5, pos.z));
@@ -384,19 +408,24 @@ export async function loadWorld(scene) {
 
   // ---------------------------------------------------------------- daylight
   const sunDir = new THREE.Vector3();
-  function setDaylight({ hemi, sun, scene: sc, hr, f }) {
+  function setDaylight({ hemi, sun, scene: sc, hr, f, phase = 0 }) {
     const a = ((hr - 6) / 12) * Math.PI;                 // 6:00 east horizon -> 18:00 west
     sunDir.set(Math.cos(a) * 40, Math.sin(a) * 45 + 3, -12);
     sun.position.copy(sunDir);
     moon.position.set(-Math.cos(a) * 120, Math.max(18, -Math.sin(a) * 110), -60);
-    moon.visible = f < 0.35;
+    moon.visible = moonHalo.visible = f < 0.35;
+    const lit = (1 + Math.cos(phase * Math.PI * 2)) / 2;   // how much of the moon is bright
+    moonU.uPhase.value = phase;
     const dusk = Math.max(0, 1 - Math.abs(f - 0.3) * 4);  // orange tint at dusk/dawn
     const night = 1 - f;
     sc.background.setRGB(0.03 + 0.5 * f + 0.35 * dusk, 0.05 + 0.62 * f + 0.1 * dusk, 0.13 + 0.72 * f - 0.05 * dusk);
     if (sc.fog) sc.fog.color.copy(sc.background);
+    moonU.uSky.value.copy(sc.background);
+    moonHalo.position.copy(moon.position).multiplyScalar(1.03); moonHalo.material.opacity = lit * lit * Math.min(1, (0.35 - f) * 5);
     stars.material.opacity = Math.max(0, (0.55 - f) * 2);
     sun.color.setRGB(1, 0.86 + 0.14 * f - 0.2 * dusk, 0.75 + 0.25 * f - 0.3 * dusk);
     sun.intensity = 1.25 * Math.max(0, f - 0.12) + 0.08;
+    if (f < 0.1) { sun.position.copy(moon.position); sun.color.setRGB(0.62, 0.74, 1); sun.intensity = 0.06 + 0.2 * lit; }   // moonlight
     hemi.intensity = 0.12 + 0.95 * f;
     hemi.color.setRGB(0.55 + 0.45 * f, 0.6 + 0.35 * f, 0.85 + 0.03 * f);
     sc.environmentIntensity = 0.06 + 0.38 * f;

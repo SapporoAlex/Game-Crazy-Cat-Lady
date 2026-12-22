@@ -9,6 +9,7 @@ import { initTouch, stick, touchText } from './touch.js';
 import { createTitle } from './title.js';
 import { makeLady, LADY_BLUE, LADY_GREEN } from './lady.js';
 import { Plants } from './plants.js';
+import { Spook, moonPhase, moonIcon, isFullMoon } from './spook.js';
 let touchUI = null;   // set up in the input section
 import { initAudio, setSound, meow, hiss, purr, spray, pop, chime, rustle, thud } from './audio.js';
 import { makeHand, makeScoop } from './hand.js';
@@ -174,6 +175,7 @@ function endFight(c, sprayed) {
     if (!x) continue;
     x.fighting = false; x.partner = null; x.fx = x.fz = undefined;
     if (x.health < 60) x.injured = true;
+    x.afterFight?.();
     if (sprayed) { x.stress = 0; x.scare(4, (c.x + (o ? o.x : c.x)) / 2 + rnd(-0.3, 0.3), (c.z + (o ? o.z : c.z)) / 2 + rnd(-0.3, 0.3)); }
     else { x.stress = Math.min(x.stress, 3); x.act = 'idle'; x.actT = 2; x.idlePose = 'sit'; }
   }
@@ -351,6 +353,7 @@ addEventListener('keydown', (e) => {
   keys[e.code] = true;
   if (!G.playing) return;
   if (e.code === 'Escape' && panelOpen()) { closePanels(); return; }
+  if (graveOpen && e.code === 'KeyE') { const g = graveOpen; closeGrave(); payRespects(g); return; }   // E, E: visit and pay respects
   if (panelOpen()) return;
   if (e.code >= 'Digit1' && e.code <= 'Digit6') selectTool(+e.code.slice(5) - 1);
   if (G.seat && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) { standUp(); return; }
@@ -465,6 +468,12 @@ function lookedAtPoop() {
 function lookedAtGrave() {
   for (const g of G.graves.list) if (nearPoint({ x: g.x, y: 0.1, z: g.z }, 0.25, 3.2)) return g;
   return null;
+}
+function lookedAtZombie(maxD = 4) {
+  if (G.spook.dancing || G.spook.fading) return null;   // nothing to do but watch
+  let best = null, bt = 1e9;
+  for (const z of G.spook.zombies) { if (z.state === 'buried' || z.state === 'rise') continue; const t = nearPoint({ x: z.x, y: 0.28, z: z.z }, 0.36, maxD); if (t && t < bt) { bt = t; best = z; } }
+  return best;
 }
 const lookedAtPaper = () => G.papers.top && nearPoint({ x: G.world.paperSpot.x, y: G.papers.topY, z: G.world.paperSpot.z }, 0.35, 3.0);
 const lookedAtTray = () => nearPoint(G.world.tray, 0.42, 3.2);
@@ -764,8 +773,19 @@ function openGrave(g) {
     <div>${g.sex === 'male' ? '♂ Boy' : '♀ Girl'} · aged ${ageText(g.months)}</div>
     <div class="g-cause">Passed from ${esc(g.cause)}</div>
     ${g.motherOf?.length ? `<div>Mother of ${g.motherOf.map(esc).join(', ')}</div>` : ''}
-    <div class="g-day">Laid to rest on day ${g.day}</div>`;
+    <div class="g-day">Laid to rest on day ${g.day}</div>${g.flower ? '<div class="g-day">🌹 Your rose is here</div>' : ''}`;
+  $('grave-respect').classList.toggle('hidden', !G.spook.canRespect(g));
 }
+/** by day: leave a rose, which stays until the next morning (and see spook.js for full moons) */
+function payRespects(g) {
+  if (!g || !G.spook.canRespect(g)) return;
+  if (isGuest()) { sendAct({ a: 'respect', i: G.graves.list.indexOf(g) }); return; }
+  G.graves.setFlower(g, G.day);
+  chime();
+  toast(`🌹 You leave a rose and spend a quiet moment with ${g.name}${G.spook.fullTonight ? ' · the moon will be full tonight…' : ''}`, 'good');
+  saveGame();
+}
+$('grave-respect').onclick = () => { const g = graveOpen; closeGrave(); payRespects(g); };
 function closeGrave() { graveOpen = null; closePanelEl('grave'); }
 $('grave-close').onclick = closeGrave;
 const esc = (s) => String(s).replace(/[&<>"]/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
@@ -814,7 +834,7 @@ function updateTime(dt) {
       G.isNight = G.hour < 6 || G.hour >= 21;
       if (G.hour === 0) { G.day++; }
       if (G.hour === 6) dailyTick();
-      if (G.hour === 21) toast('🌙 Night falls. Leave a door open and the cats may go out to explore…');
+      if (G.hour === 21 && !G.spook?.night) toast('🌙 Night falls. Leave a door open and the cats may go out to explore…');
       for (const c of G.cats) c.hourly();
     }
   }
@@ -822,7 +842,7 @@ function updateTime(dt) {
   G.isNight = G.hour < 6 || G.hour >= 21;
   const hr = (G.t / HOUR) % 24;
   const f = clamp(Math.sin(((hr - 6) / 24) * Math.PI * 2) * 1.6 + 0.35, 0.04, 1);
-  G.world.setDaylight({ hemi, sun, scene, hr, f });
+  G.world.setDaylight({ hemi, sun, scene, hr, f, phase: moonPhase(G.day, hr) });
 }
 function dailyTick() {
   const alive = G.cats.filter((c) => !c.dead).length;
@@ -830,6 +850,7 @@ function dailyTick() {
   G.papers.deliver(G.day);
   G.cats.forEach((c) => c.daily());
   toast(`☀️ Day ${G.day} — kibble bag refilled with ${alive} portion${alive === 1 ? '' : 's'} (one per cat) · 📰 the paper's here`, 'good');
+  if (isFullMoon(G.day)) toast('🌕 There will be a full moon tonight');
   saveGame();
 }
 
@@ -854,7 +875,8 @@ function movePlayer(dt) {
   }
   P.eye.set(P.pos.x, G.seat ? G.seat.y + 0.68 : 1.55 + (moving ? Math.sin(P.bob) * 0.025 : 0), P.pos.z);
   camera.position.copy(P.eye);
-  camera.rotation.set(P.pitch, P.yaw, 0, 'YXZ');
+  const sh = G.spook?.shake ?? 0;   // a full-moon cat got your ankle
+  camera.rotation.set(P.pitch + Math.sin(sh * 60) * sh * 0.05, P.yaw, Math.sin(sh * 47) * sh * 0.09, 'YXZ');
   playerMarker.position.set(P.pos.x, 5, P.pos.z); playerMarker.rotation.y = P.yaw + Math.PI / 4;
 }
 
@@ -892,7 +914,8 @@ function updateTargeting() {
     if (door) msg = `[E] ${G.world.doorOpen(door) ? 'Close' : 'Open'} the ${door} door`;
     else if (poop) msg = G.tool === 5 ? 'Click to scoop the poop 💩' : '💩 Poop! Use the scoop (6) or [E]';
     else if (lookedAtPaper()) msg = `[E] Pick up the newspaper 📰${G.papers.stack.length > 1 ? ` (${G.papers.stack.length} stacked)` : ''}`;
-    else if (g) msg = `🪦 <b>${esc(g.name)}</b> · [E] read the gravestone`;
+    else if (lookedAtZombie()) msg = `🧟 <b>${esc(lookedAtZombie().name)}</b> · ${G.tool === 3 ? 'hold click to drive them back' : 'the spray bottle (4) drives them back'}`;
+    else if (g) msg = `🪦 <b>${esc(g.name)}</b> · [E] read the gravestone${G.spook.canRespect(g) ? ' and pay respects' : ''}`;
     else if (nearPoint(G.world.bowl, 0.5, 3.5)) msg = G.tool === 1 ? `Click to fill the bowl (${G.bowl.food}/${G.bowl.max}) · bag ${G.bag}` : `[E] fill the food bowl (${G.bowl.food}/${G.bowl.max})`;
     else if (lookedAtTray()) msg = `Litter tray ${G.poops.tray.length}/${G.poops.max} · ${G.tool === 5 ? 'click' : '[E]'} to scoop`;
     else if (nearPoint(G.world.carrier, 0.6, 3.5)) msg = '[E] Adopt a new cat 🐱';
@@ -908,6 +931,7 @@ function updateTargeting() {
       }
       else if (f) msg = f.has ? '🖼️ [E] Change the photo · [R] take it down' : '🖼️ [E] Put one of your photos in this frame';
       else if (st) msg = `[E] Sit on the ${st.name}`;
+      else if (G.seat && G.spook.dancing) msg = '';
       else if (G.seat) msg = 'Sitting · move or [E] to get up';
     }
   }
@@ -940,7 +964,7 @@ function updateAlerts(dt) {
 }
 function updateHud() {
   const hh = String(G.hour).padStart(2, '0'), mm = String(Math.floor(((G.t / HOUR) % 1) * 6) * 10).padStart(2, '0');
-  $('clock').textContent = `${G.isNight ? '🌙' : '☀️'} Day ${G.day} · ${hh}:${mm}`;
+  $('clock').textContent = `${G.isNight ? moonIcon(G.day, (G.t / HOUR) % 24) : '☀️'} Day ${G.day} · ${hh}:${mm}`;
   const alive = G.cats.filter((c) => !c.dead).length;
   G.stats.high = Math.max(G.stats.high, alive);
   G.cats.forEach((c) => { if (!c.dead) G.stats.oldest = Math.max(G.stats.oldest, c.age); });
@@ -972,6 +996,9 @@ function frame(now) {
           emitSpray(dt); G.water = Math.max(0, G.water - 22 * dt); spray(true);
           sprayHitT -= dt;
           const c = catAlongRay(4.2, 0.12);
+          const zo = c ? null : lookedAtZombie(4.2);
+          if (zo) sprayCat = zo;
+          if (zo && !guest && sprayHitT <= 0) { sprayHitT = 0.5; sprayZombie(zo); }
           if (c && !c.dead) sprayCat = c;
           if (c && !c.dead && sprayHitT <= 0 && !guest) { sprayHitT = 0.5; sprayHit(c); }
           // a good spritz waters a plant
@@ -996,9 +1023,11 @@ function frame(now) {
         hostRemoteHolds(dt);
       }
       if (G.carried && G.carried.act !== 'carried') { G.carried = null; held.visible = true; }   // died, sprayed...
+      worldTick = !guest; G.spook.update(dt); worldTick = false;
       worldTick = !guest;
       G.birds.update(dt, G);
-      G.traffic.update(dt, G);
+      G.traffic.update(dt, G, guest);
+      if (!G.seat) G.traffic.push(G.player.pos);
       worldTick = false;
       { const P = G.player.pos, L = G.world.laptop, room = G.world.roomAt(P.x, P.z);
         G.laptop.update(dt, room === 'bed' && Math.hypot(P.x - L.x, P.z - L.z) < 7);
@@ -1010,7 +1039,7 @@ function frame(now) {
       touchUI.show(!panelOpen());
       saveT -= dt; if (saveT <= 0) { saveT = 20; saveGame(); }
     }
-    else if (G.title) title.update(dt);
+    else { G.spook.quiet(); if (G.title) title.update(dt); }
     if (G.others.length) updateAvatars(dt);
     if (isHost()) hostSend(dt);
     renderer.render(scene, G.map ? mapCam : camera);
@@ -1139,6 +1168,7 @@ function hostMsg(m) {
     case 'rename': if (cat) cat.setName(String(m.name ?? '')); break;
     case 'bury': if (cat?.dead) asRemote(R, () => layToRest(cat)); break;
     case 'paper': if (G.papers.top) G.papers.take(); break;
+    case 'respect': { const g = G.graves.list[m.i]; if (g) asRemote(R, () => payRespects(g)); break; }
     case 'water': { const p = G.plants.list[m.i]; if (p && (p.state === 'ok' || p.state === 'brown')) asRemote(R, () => waterPlant(p)); break; }
     case 'plant': { const p = G.plants.list[m.i]; if (p && (p.state === 'dead' || p.state === 'empty')) asRemote(R, () => usePlant(p)); break; }
   }
@@ -1151,11 +1181,14 @@ function hostRemoteHolds(dt) {
     if (R.pat) { const c = G.cats.find((x) => x.id === R.pat); if (c && !c.dead && Math.hypot(c.x - R.pos.x, c.z - R.pos.z) < 3.5) c.pat(dt); }
     R.sprayHitT -= dt;
     if (R.spray && R.sprayHitT <= 0) {
+      const zo = G.spook.zombies.find((x) => x.id === R.spray);
+      if (zo) { R.sprayHitT = 0.5; zo.scare(4, R.pos.x, R.pos.z); continue; }
       const c = G.cats.find((x) => x.id === R.spray);
       if (c && !c.dead && Math.hypot(c.x - R.pos.x, c.z - R.pos.z) < 5) { R.sprayHitT = 0.5; asRemote(R, () => sprayHit(c)); }
     }
   }
 }
+function sprayZombie(z) { if (z.partner) { const c = z.partner; endFight(c, false); } z.scare(4, G.player.pos.x, G.player.pos.z); }
 function sprayHit(c) {
   if (c.fighting) { endFight(c, true); toast('Fight broken up! 💦', 'good'); chime(); }
   else { c.scare(3, G.player.pos.x, G.player.pos.z); c.affection = Math.max(0, c.affection - 6); c.stress += 2; spawnIcon(c, '💦'); meow(c.pitch() * 1.4, 0.4, 0.6); }
@@ -1169,7 +1202,7 @@ function hostSend(dt) {
   G.net.send({
     t: 'snap', time: +G.t.toFixed(2), day: G.day, paused: G.paused || !G.playing, bowl: G.bowl.food, bag: G.bag,
     doors: [G.world.doorOpen('front'), G.world.doorOpen('back')], tv: [G.tv.on, G.tv.ch], hp: myPose(), ht: G.tool,
-    cats: G.cats.map((c) => c.netFast()), fx: netFx,
+    cats: G.cats.map((c) => c.netFast()), fx: netFx, z: G.spook.net(), zd: G.spook.danceNight, car: G.traffic.net(),
   });
   netFx = [];
   if (netSlowT <= 0) {
@@ -1207,9 +1240,11 @@ function applySnap(m) {
   }
   if (G.others[0]) { setPose(G.others[0], m.hp); G.others[0].tool = m.ht ?? 0; }
   for (const a of m.cats) G.cats.find((c) => c.id === a[0])?.applyFast(a);
+  G.spook.applyNet(m.z, m.zd); G.traffic.applyNet(m.car);
   for (const f of m.fx ?? []) {
     if (f[0] === 'i') { const c = G.cats.find((x) => x.id === f[1]); if (c) spawnIcon(c, f[2], f[3]); }
     else if (f[0] === 'd') dust(f[1], f[2]);
+    else if (f[0] === 's') G.spook.struck(f[1]);
   }
 }
 function applySlow(m) {
@@ -1244,7 +1279,7 @@ function guestTime(dt) {
   G.hour = Math.floor(G.t / HOUR) % 24;
   G.isNight = G.hour < 6 || G.hour >= 21;
   const hr = (G.t / HOUR) % 24;
-  G.world.setDaylight({ hemi, sun, scene, hr, f: clamp(Math.sin(((hr - 6) / 24) * Math.PI * 2) * 1.6 + 0.35, 0.04, 1) });
+  G.world.setDaylight({ hemi, sun, scene, hr, f: clamp(Math.sin(((hr - 6) / 24) * Math.PI * 2) * 1.6 + 0.35, 0.04, 1), phase: moonPhase(G.day, hr) });
 }
 
 // ---- starting, leaving, status
@@ -1389,7 +1424,7 @@ function gameData() {
     player: { x: +P.pos.x.toFixed(2), z: +P.pos.z.toFixed(2), yaw: +P.yaw.toFixed(3), pitch: +P.pitch.toFixed(3) },
     doors: { front: G.world.doorOpen('front'), back: G.world.doorOpen('back') },
     cats: G.cats.map((c) => c.toJSON()), nextId: getNextId(),
-    poops: G.poops.toJSON(), papers: G.papers.toJSON(), graves: G.graves.toJSON(), tv: G.tv.toJSON(), plants: G.plants.toJSON(),
+    poops: G.poops.toJSON(), papers: G.papers.toJSON(), graves: G.graves.toJSON(), tv: G.tv.toJSON(), plants: G.plants.toJSON(), spook: G.spook.toJSON(),
   };
 }
 function readSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s?.v === 1 ? s : null; } catch { return null; } }
@@ -1409,6 +1444,10 @@ async function boot() {
   G.laptop = new Laptop(scene, G.world.laptop);
   G.tv = new TV(scene, G.world.tv);
   G.plants = new Plants(scene, G.world.plants);
+  G.spook = new Spook({
+    G, scene, hemi, sun, isGuest, toast,
+    hitGuest: (name) => netFx.push(['s', name]),
+  });
   G.world.setBowl(G.bowl.food);
   selectTool(0);
   updateTime(0);
@@ -1438,7 +1477,7 @@ function resetWorld() {
   G.cats.forEach((c) => c.dispose()); G.cats = [];
   G.seat = null; G.lapCat = null; G.carried = null; held.visible = true;
   for (const p of G.world.perches) p.occ = null;
-  G.poops.clear(); G.papers.clear(); G.graves.clear(); clearGraveColliders(); G.birds.clear(); G.traffic.clear();
+  G.poops.clear(); G.papers.clear(); G.graves.clear(); clearGraveColliders(); G.birds.clear(); G.traffic.clear(); G.spook.reset(); G.spook.load(null);
   floaters.forEach((f) => scene.remove(f.s)); floaters.length = 0;
 }
 function startGame(save = null, { guest = false, lock = !guest } = {}) {
@@ -1462,6 +1501,7 @@ function startGame(save = null, { guest = false, lock = !guest } = {}) {
     G.graves.list.forEach(addGraveCollider);
     G.tv.load(save.tv);
     G.plants.load(save.plants, G.t / DAY);
+    G.spook.load(save.spook);
     W.setDoor('front', !!save.doors?.front); W.setDoor('back', !!save.doors?.back);
     G.player.pos.set(save.player.x, 0, save.player.z); G.player.yaw = save.player.yaw; G.player.pitch = save.player.pitch;
     if (guest) { const s = W.spawn; G.player.pos.set(s.x, 0, s.z); G.player.yaw = s.yaw; G.player.pitch = -0.05; }   // a co-op guest arrives at the gate
