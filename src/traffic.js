@@ -31,8 +31,10 @@ function makeCar(color = Math.floor(Math.random() * COLORS.length)) {
 export class Traffic {
   constructor(scene, road) { this.scene = scene; this.road = road; this.cars = []; this.timer = 3; this.nextId = 1; }
 
-  spawn() {
-    const dir = Math.random() < 0.5 ? 1 : -1;
+  /** a new car from either end (crossX: one that will pass this spot in a few seconds, for the kitnapper) */
+  spawn(crossX) {
+    let dir = Math.random() < 0.5 ? 1 : -1;
+    if (crossX !== undefined && this.cars.some((o) => o.dir === dir && o.x * dir < -30)) dir = -dir;
     // not on top of one that's still waiting back there
     if (this.cars.some((o) => o.dir === dir && o.x * dir < -36)) return;
     const v = rnd(7, 10);
@@ -52,6 +54,7 @@ export class Traffic {
     for (const P of people) {
       const ahead = (P.pos.x - c.x) * c.dir - 1.9;
       if (Math.abs(P.pos.z - c.z) < 1.35 && ahead > -3.6 && ahead < 11) {
+        if (P.npc) { c.honkT -= dt; if (c.honkT <= 0) { c.honkT = 1.5; honk(); } continue; }   // she steps out without looking: too late to stop (catplay.js)
         gap = Math.min(gap, ahead - 1.0);
         c.honkT -= dt;
         if (c.honkT <= 0) { c.honkT = rnd(2.5, 4.5); honk(); }
@@ -86,7 +89,7 @@ export class Traffic {
     head.emissiveIntensity = lights; tail.emissiveIntensity = lights * 0.6;
     for (let i = this.cars.length - 1; i >= 0; i--) {
       const c = this.cars[i];
-      if (!guest) this.drive(c, dt, G.title ? [] : [G.player, ...(G.others ?? [])]);
+      if (!guest) this.drive(c, dt, G.title ? [] : [G.player, ...(G.others ?? [])].filter((P) => !P.dead));
       c.x += c.dir * c.v * dt;
       if (guest) { c.netX += c.dir * c.v * dt; c.x += (c.netX - c.x) * Math.min(1, dt * 8); }
       c.mesh.position.x = c.x;
@@ -98,7 +101,8 @@ export class Traffic {
         // cats in the lane get one chance to notice an approaching car
         if (dz < 1.6 && ahead > 2 && ahead < 9 && !c.warned.has(cat)) {
           c.warned.add(cat);
-          if (Math.hypot(G.player.pos.x - cat.x, G.player.pos.z - cat.z) < 14) honk();
+          const E = G.cat ?? G.player.pos;
+          if (Math.hypot(E.x - cat.x, E.z - cat.z) < 14) honk();
           if (Math.random() < 0.6) cat.dodgeCar(c);
         }
       }

@@ -9,6 +9,7 @@ import { initTouch, stick, touchText } from './touch.js';
 import { createTitle } from './title.js';
 import { makeLady, LADY_BLUE, LADY_GREEN } from './lady.js';
 import { Plants } from './plants.js';
+import { LadyAI, CatCam, catTarget, nearCat, jumpTarget, LADY_NAMES, LADY_LOOKS } from './catplay.js';
 import { Spook, moonPhase, moonIcon, isFullMoon } from './spook.js';
 let touchUI = null;   // set up in the input section
 import { initAudio, setSound, meow, hiss, purr, spray, pop, chime, rustle, thud } from './audio.js';
@@ -16,6 +17,7 @@ import { makeHand, makeScoop } from './hand.js';
 import { Poops, Papers, Graves, headlineFor, gameDate, fmtDate, ageText } from './props.js';
 import { Birds } from './birds.js';
 import { Traffic } from './traffic.js';
+import { People, KID_ID } from './people.js';
 import { openRoom, newRoomCode, cleanCode, inviteLink, roomFromURL, clearRoomFromURL } from './net.js';
 import { nameTex } from './cat.js';
 
@@ -61,6 +63,7 @@ const G = {
   player: { pos: new THREE.Vector3(), yaw: 0, pitch: 0, eye: new THREE.Vector3(), bob: 0 },
   playing: false, paused: false, map: false, tool: 0, water: 100, matchSel: null, startDate: new Date().toISOString(),
   seat: null, lapCat: null, carried: null, tvSpot, watchingTV, putDownCat: putDownCatFor,
+  cat: null, lady: { name: LADY_NAMES[0], look: 0, gone: 0 },   // the cat I'm playing (catplay.js), and who the old lady is
   net: null, others: [],   // co-op: the open room, and the other player (see the co-op section)
   toast, chime, spawnIcon, dust, randomPoint, takeFood, startFight, endFight, finishLove, addCat, startPlay, canGoOut, canStayOut,
 };
@@ -74,6 +77,7 @@ let netFx = [];         // floating emoji to show the guest, sent with the next 
 
 function toast(msg, kind = '') {
   if (G.title) return;   // nothing to announce on the title screen
+  if (remoteCtx?.quiet) return;   // their old lady pottering about on her own
   if (remoteCtx) { G.net?.send({ t: 'toast', msg, kind }); return; }   // the guest did this: tell them, not me
   if (worldTick && isHost()) G.net.send({ t: 'toast', msg, kind });     // news from the house: both players hear it
   if (touchUI?.on) msg = touchText(msg);
@@ -125,7 +129,7 @@ function takeFood() { G.bowl.food = Math.max(0, G.bowl.food - 1); G.world.setBow
 const playerInside = () => G.world.inHouse(G.player.pos.x, G.player.pos.z);
 const anyDoorOpen = () => G.world.doorOpen('front') || G.world.doorOpen('back');
 // cats head out only at night, through an open door, while you're outside too; once out they stay out while it's night and a door is open
-function canGoOut() { return G.isNight && anyDoorOpen() && !playerInside(); }
+function canGoOut() { return G.isNight && anyDoorOpen() && (!playerInside() || (G.cat && !G.cat.inside)); }
 function canStayOut() { return G.title || (G.isNight && anyDoorOpen()); }   // title screen: the garden cats stay in the garden
 /** the player is sitting down with the TV on, close enough to watch it */
 function watchingTV() { const t = G.world.tv; return !!G.seat && G.tv.on && Math.hypot(G.seat.x - t.x, G.seat.z - t.z) < 6.5; }
@@ -183,7 +187,7 @@ function endFight(c, sprayed) {
 function startPlay(a) {
   const cands = G.cats.filter((c) => c !== a && !busy(c) && !c.hungry && c.inside === a.inside && Math.hypot(c.x - a.x, c.z - a.z) < 5 && G.world.roomAt(c.x, c.z) === G.world.roomAt(a.x, a.z));
   if (!cands.length || busy(a)) return false;
-  const b = cands[Math.floor(Math.random() * cands.length)];
+  const b = cands[Math.floor(Math.random() * cands.length)]; if (b.ctl) return false;   // not while someone is playing as them
   const T = rnd(6, 11);
   for (const [x, y] of [[a, b], [b, a]]) { x.act = 'play'; x.playPartner = y; x.playT = T; x.lead = x === a; x.swapT = rnd(1.5, 3); x.playTgt = null; x.path = []; }
   return true;
@@ -355,6 +359,17 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape' && panelOpen()) { closePanels(); return; }
   if (graveOpen && e.code === 'KeyE') { const g = graveOpen; closeGrave(); payRespects(g); return; }   // E, E: visit and pay respects
   if (panelOpen()) return;
+  if (G.cat) {
+    if (e.code === 'Space') e.preventDefault();
+    if (e.repeat) return;
+    if (e.code >= 'Digit1' && e.code <= 'Digit6') catKey(+e.code.slice(5) - 1);
+    if (e.code === 'KeyE') interact();
+    if (e.code === 'Space') catDo('jump', catCam.yaw);
+    if (e.code === 'KeyQ') catDo('meow');
+    if (e.code === 'KeyM') toggleMap();
+    return;
+  }
+  if (e.code === 'KeyC') { const c = catAlongRay(3.6); if (c && !c.dead && !G.map) { playAsCat(c); return; } }
   if (e.code >= 'Digit1' && e.code <= 'Digit6') selectTool(+e.code.slice(5) - 1);
   if (G.seat && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) { standUp(); return; }
   if (e.code === 'KeyE') interact();
@@ -363,10 +378,11 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') toggleMap();
 });
 addEventListener('keyup', (e) => (keys[e.code] = false));
-addEventListener('wheel', (e) => { if (G.playing && locked && !panelOpen()) selectTool(G.tool + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
+addEventListener('wheel', (e) => { if (G.playing && locked && !panelOpen()) if (G.cat) catCam.zoom(e.deltaY); else selectTool(G.tool + (e.deltaY > 0 ? 1 : -1)); }, { passive: true });
 document.addEventListener('mousemove', (e) => {
   if (!locked || !G.playing || panelOpen()) return;
   if (lockFail && !(e.buttons & 2) && !(e.buttons & 4)) return;
+  if (G.cat) { catCam.look(e.movementX * 0.0022, e.movementY * 0.0022); return; }
   G.player.yaw -= e.movementX * 0.0022; G.player.pitch = clamp(G.player.pitch - e.movementY * 0.0022, -1.35, 1.35);
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -393,13 +409,14 @@ touchUI = initTouch({
   isMap: () => !!G.map,
   look(dx, dy) {
     if (!G.playing || panelOpen() || G.map) return;
+    if (G.cat) { catCam.look(dx * 0.0055, dy * 0.0055); return; }
     G.player.yaw -= dx * 0.0055; G.player.pitch = clamp(G.player.pitch - dy * 0.0055, -1.35, 1.35);
   },
   useDown() { if (!G.playing || G.paused || G.map || panelOpen()) return; initAudio(); mouseDown = true; primary(true); },
   useUp() { mouseDown = false; plantSprayT = 0; },
   interact() { if (G.playing && !G.paused && !G.map && !panelOpen()) { initAudio(); interact(); } },
-  interactHold() { if (!G.playing || panelOpen()) return; const f = lookedAtFrame(); if (f?.has) { G.frames.remove(f); toast('Photo taken down 🖼️'); } else interact(); },
-  lift() { if (!G.playing || G.paused || G.map || panelOpen()) return; if (G.carried) putDownCat(); else { const c = catAlongRay(2.8); if (c) pickUpCat(c); else toast('Look at a cat to pick them up'); } },
+  interactHold() { if (!G.playing || panelOpen()) return; if (G.cat) { interact(); return; } const f = lookedAtFrame(); if (f?.has) { G.frames.remove(f); toast('Photo taken down 🖼️'); } else interact(); },
+  lift() { if (!G.playing || G.paused || G.map || panelOpen()) return; if (G.cat) { catDo('jump', catCam.yaw); return; } if (G.carried) putDownCat(); else { const c = catAlongRay(2.8); if (c) pickUpCat(c); else toast('Look at a cat to pick them up'); } },
   map() { if (G.playing && !G.paused && !panelOpen()) toggleMap(); },
   pause() { if (G.playing && !G.paused) pauseGame(); },
   mapTap(x, y) { mapClick({ clientX: x, clientY: y }); },
@@ -475,6 +492,7 @@ function lookedAtZombie(maxD = 4) {
   for (const z of G.spook.zombies) { if (z.state === 'buried' || z.state === 'rise') continue; const t = nearPoint({ x: z.x, y: 0.28, z: z.z }, 0.36, maxD); if (t && t < bt) { bt = t; best = z; } }
   return best;
 }
+const lookedAtKid = (maxD = 4.6) => { const k = G.people.kid; return k && k.state !== 'dead' && (nearPoint({ x: k.x, y: 1.25, z: k.z }, 0.42, maxD) || nearPoint({ x: k.x, y: 0.7, z: k.z }, 0.42, maxD)) ? k : null; };
 const lookedAtPaper = () => G.papers.top && nearPoint({ x: G.world.paperSpot.x, y: G.papers.topY, z: G.world.paperSpot.z }, 0.35, 3.0);
 const lookedAtTray = () => nearPoint(G.world.tray, 0.42, 3.2);
 function lookedAtFrame() {
@@ -529,14 +547,16 @@ function lookedAtSeat() {
 }
 
 // ------------------------------------------------------------------ picking up cats (one at a time)
-function pickUpCat(c) {
+function pickUpCat(c, force = false) {
   if (isGuest()) { sendAct({ a: 'pick', cat: c.id }); return; }
   if (c.dead) return;
-  if (c.fighting || c.act === 'fight' || c.stress > 12 || c.scaredT > 0) {
+  if (c.ctl) { toast(`${c.name} has a mind of their own right now (someone is playing as them)`); return; }
+  if (force) { if (c.fighting) endFight(c, false); c.love = null; c.jump = null; c.scaredT = 0; c.sleeping = false; c.stress = Math.min(c.stress, 8); }
+  else if (c.fighting || c.act === 'fight' || c.stress > 12 || c.scaredT > 0) {
     hiss(0.3, 0.4); spawnIcon(c, '💢'); c.affection = Math.max(0, c.affection - 1);
     toast(`${c.name} is too cross to be picked up right now`, 'warn'); return;
   }
-  if (c.jump || c.love || c.act === 'poop' || c.act === 'eat') { toast(`${c.name} is busy`); return; }
+  if (!force && (c.jump || c.love || c.act === 'poop' || c.act === 'eat')) { toast(`${c.name} is busy`); return; }
   if (G.lapCat === c) G.lapCat = null;
   c.releasePerch(); c.endPlay?.(); c.path = []; c.tvAt = null;
   c.act = 'carried'; c.carryT = 0; c.carrier = G.player;
@@ -642,6 +662,7 @@ function useScoop() {
   return false;
 }
 function primary() {
+  if (G.cat && !remoteCtx) { catSwipe(); return; }
   const c = catAlongRay();
   const tool = G.tool;
   if (tool === 0) return;                     // pat handled in update (hold)
@@ -691,6 +712,7 @@ function adoptCat() {
 function pressTV() { G.tv.press(); toast(G.tv.on ? `📺 ${G.tv.channel.name}${G.tv.channel.nature ? ' — the cats love this one' : ''}` : '📺 TV off'); }
 function interact() {
   if (G.map) return;
+  if (G.cat) { catInteract(); return; }
   let c = catAlongRay(3.6);
   if (c && G.seat && lookedAtTV()) c = null;   // sitting and aiming at the TV: E is the remote (click still pats cats)
   if (c) { openCard(c); return; }
@@ -724,6 +746,7 @@ function openCard(c) { cardCat = c; openPanel('card'); $('card-name').value = c.
 function closeCard() { if (!cardCat) return; cardCat = null; closePanelEl('card'); }
 function saveName() { if (cardCat) { cardCat.setName($('card-name').value); if (isGuest()) sendAct({ a: 'rename', cat: cardCat.id, name: cardCat.name }); toast(`Name saved: ${cardCat.name} ✏️`, 'good'); pop(800); } }
 $('card-save').onclick = saveName; $('card-close').onclick = closeCard;
+$('card-be').onclick = () => { const c = cardCat; closeCard(); playAsCat(c); };
 $('card-bury').onclick = () => { if (cardCat) { const c = cardCat; closeCard(); layToRest(c); } };
 function bar(label, v, max, color) { return `<div class="bar"><label>${label}</label><div><b style="width:${clamp(v / max, 0, 1) * 100}%;background:${color}"></b></div></div>`; }
 function kittenNames(c) {
@@ -750,7 +773,7 @@ function updateCard() {
   const kids = kittenNames(c);
   if (kids.length) st.push(`${c.sex === 'female' ? 'Mother' : 'Parent'} of ${kids.join(', ')}`);
   $('card-status').textContent = st.join(' · ');
-  $('card-bury').classList.toggle('hidden', !c.dead);
+  $('card-bury').classList.toggle('hidden', !c.dead); $('card-be').classList.toggle('hidden', c.dead || !!G.cat);
 }
 setInterval(() => cardCat && updateCard(), 300);
 
@@ -770,7 +793,7 @@ function layToRest(c) {
 function openGrave(g) {
   graveOpen = g; openPanel('grave');
   $('grave-body').innerHTML = `<div class="g-paw">🐾</div><i>In loving memory of</i><h2>${esc(g.name)}</h2>
-    <div>${g.sex === 'male' ? '♂ Boy' : '♀ Girl'} · aged ${ageText(g.months)}</div>
+    <div>${g.lady ? '👵 Cat lady' : g.sex === 'male' ? '♂ Boy' : '♀ Girl'} · aged ${ageText(g.months)}</div>
     <div class="g-cause">Passed from ${esc(g.cause)}</div>
     ${g.motherOf?.length ? `<div>Mother of ${g.motherOf.map(esc).join(', ')}</div>` : ''}
     <div class="g-day">Laid to rest on day ${g.day}</div>${g.flower ? '<div class="g-day">🌹 Your rose is here</div>' : ''}`;
@@ -896,14 +919,17 @@ function updateHeld(dt, time) {
 function updateTargeting() {
   const prompt = $('prompt'), ch = $('crosshair');
   if (G.map || panelOpen() || G.paused) { prompt.classList.add('hidden'); return; }
+  if (G.cat) { const m = catPrompt(); prompt.innerHTML = touchUI?.on ? touchText(m) : m; prompt.classList.toggle('hidden', !m); return; }
   let c = catAlongRay(3.6);
   if (c && G.seat && lookedAtTV()) c = null;
   let msg = '';
-  if (c) {
+  const kid = lookedAtKid(9);
+  if (kid && G.people.kid.state !== 'cross' && G.people.kid.state !== 'off') msg = `🦹 <b>Kitnapper</b>${kid.name ? ` · ${kid.state === 'run' ? 'has' : 'after'} ${esc(kid.name)}` : ''} · ${G.tool === 3 ? 'get close and hold click to spray!' : 'scare them off with the spray bottle (4)'}`;
+  else if (c) {
     const tag = `${c.name}${c.dead ? ' 🪦' : ''}`;
     if (c === G.carried) msg = `Holding <b>${tag}</b> · hold click to pat · [Q] put down where you look`;
     else if (c.dead) msg = `<b>${tag}</b> · [E] open card to lay to rest`;
-    else if (G.tool === 0) msg = `Hold click to pat <b>${tag}</b> · [E] details · [Q] pick up`;
+    else if (G.tool === 0) msg = `Hold click to pat <b>${tag}</b> · [E] details · [Q] pick up · [C] play as them`;
     else if (G.tool === 1) msg = c.hunger >= 8 ? `Click to hand-feed <b>${tag}</b>` : `${tag} isn't hungry`;
     else if (G.tool === 2) msg = c.sick ? `Click to give <b>${tag}</b> medicine` : `${tag} isn't sick · [E] details`;
     else if (G.tool === 3) msg = c.fighting ? `Spray <b>${tag}</b> to stop the fight!` : `Hold click to spray (cats don't like it)`;
@@ -952,6 +978,7 @@ function updateAlerts(dt) {
     else if (!c.inside) list.push([c, '🌙', 'is outside', '']);
   }
   const box = $('alerts'); box.innerHTML = '';
+  { const k = G.people.kid; if (k?.name) { const d = document.createElement('div'); d.className = 'alert bad'; d.textContent = `🦹 Kitnapper ${k.state === 'run' ? 'has' : 'after'} ${k.name}!`; box.appendChild(d); } }
   if (G.poops.trayFull) { const d = document.createElement('div'); d.className = 'alert warn'; d.textContent = '💩 Litter tray is full'; box.appendChild(d); }
   for (const [st, txt, k] of [['brown', '🥀 needs water', 'warn'], ['dead', '🍂 has died', 'bad']]) {
     const ps = G.plants.list.filter((p) => p.state === st);
@@ -962,6 +989,36 @@ function updateAlerts(dt) {
     d.onclick = () => openCard(c); box.appendChild(d);
   });
 }
+// ------------------------------------------------------------------ the kitnapper (see people.js)
+/** into the sack: the cat leaves the house's books until it's freed, or gone for good */
+function sackCat(c) {
+  if (cardCat === c) closeCard();
+  for (const P of [G, ...G.others]) if (P.matchSel === c) P.matchSel = null;
+  if (c.fighting) endFight(c, false);
+  if (c.love) { c.love.love = null; c.love = null; }
+  c.releasePerch(); c.endPlay(); Object.assign(c, { jump: null, y: 0, path: [], tvAt: null, sleeping: false, ctl: null, act: 'idle', actT: 1 });
+  G.cats.splice(G.cats.indexOf(c), 1); c.group.visible = false;
+}
+function unsackCat(c, x, z) {
+  Object.assign(c, { x, z, y: 0, prev: { x, z }, act: 'idle' }); c.group.visible = true;
+  G.cats.push(c); c.scare(2, x + 0.3, z); spawnIcon(c, '💗', 0.3);
+}
+/** a good fright for the kitnapper does the whole house good */
+function catsRejoice() {
+  for (const c of [...G.cats]) {
+    if (c.dead) continue;
+    Object.assign(c, { health: 100, hunger: 0, energy: 10, stress: 0, affection: 100, sick: false, injured: false, hungry: false });
+    spawnIcon(c, '💗', 0.26);
+  }
+  chime(); toast('💗 Your hero! All your cats are healthy, full, rested and happy', 'good');
+  saveGame();
+}
+/** the report waits until the TV is on and somebody is in the house to see it */
+function breakingNews(guest) {
+  if (guest || !G.people.news || !G.tv.on || G.tv.rep >= 0 || G.tv.staticT > 0) return;
+  if (![G.cat ?? G.player.pos, ...G.others.map((o) => o.pos)].some((p) => G.world.inHouse(p.x, p.z))) return;
+  if (G.tv.report()) { worldTick = true; toast('📺 Breaking news on the TV!'); worldTick = false; }
+}
 function updateHud() {
   const hh = String(G.hour).padStart(2, '0'), mm = String(Math.floor(((G.t / HOUR) % 1) * 6) * 10).padStart(2, '0');
   $('clock').textContent = `${G.isNight ? moonIcon(G.day, (G.t / HOUR) % 24) : '☀️'} Day ${G.day} · ${hh}:${mm}`;
@@ -971,7 +1028,258 @@ function updateHud() {
   $('catcount').textContent = `🐱 ${alive}`;
   $('food').textContent = `🥣 Bowl ${G.bowl.food}/${G.bowl.max} · Bag ${G.bag}`;
   $('litter').textContent = `💩 Tray ${G.poops.tray.length}/${G.poops.max}${G.poops.floor.length ? ` · ${G.poops.floor.length} on floor` : ''}`;
-  $('water').textContent = `💧 ${Math.round(G.water)}%`;
+  const me = G.cat;
+  $('water').textContent = me ? `🐾 ${me.name} · ❤️ ${Math.max(0, Math.round(me.health))} · 🍖 ${Math.round(clamp(1 - me.hunger / 36, 0, 1) * 100)}% · ⚡ ${Math.round(clamp(me.energy / 10, 0, 1) * 100)}%` : `💧 ${Math.round(G.water)}%`;
+}
+
+// ------------------------------------------------------------------ playing as a cat (see catplay.js)
+// G.cat is the cat I'm playing; G.player is then the old lady, minding the house on her own.
+// Host: moves the cat itself. Co-op guest: sends the steering and the actions, and the host moves the cat.
+const catCam = new CatCam(G, camera);
+const CAT_ACTS = [
+  { icon: '😾', name: 'Fight', do: 'fight' }, { icon: '💞', name: 'Mate', do: 'mate' }, { icon: '💩', name: 'Poop', do: 'poop' },
+  { icon: '💤', name: 'Sleep', do: 'sleep' }, { icon: '🧶', name: 'Play', do: 'play' }, { icon: '😺', name: 'Meow', do: 'meow' },
+];
+const catBar = document.createElement('div'); catBar.style.display = 'contents'; catBar.hidden = true; $('toolbar').appendChild(catBar);
+CAT_ACTS.forEach((t, i) => {
+  const d = document.createElement('div'); d.className = 'slot'; d.innerHTML = `<i>${i + 1}</i>${t.icon}<span>${t.name}</span>`;
+  d.onclick = () => catKey(i); catBar.appendChild(d); t.el = d;
+});
+function showCatBar(on) {
+  TOOLS.forEach((t) => (t.el.style.display = on ? 'none' : '')); CAT_ACTS.forEach((t) => (t.el.style.display = on ? '' : 'none')); catBar.hidden = !on;
+  held.visible = !on && !G.carried; $('crosshair').style.display = on ? 'none' : '';
+  const L = $('t-lift'); if (L) L.innerHTML = on ? '⤴️<span>Jump</span>' : '🐱<span>Lift</span>';
+}
+showCatBar(false);
+
+const ladyAI = new LadyAI({
+  G, toast, guest: isGuest,
+  icon: (ch) => { const P = G.player; spawnIcon({ id: 0, x: P.pos.x, y: 1.2, z: P.pos.z, size: 1 }, ch, 0.3); },
+  fillBowl() {
+    if (isGuest()) { sendAct({ a: 'bowl' }); return; }
+    if (G.bag > 0 && G.bowl.food < G.bowl.max) { G.bag--; G.bowl.food++; G.world.setBowl(G.bowl.food); }
+  },
+  scoopFloor(p) { if (isGuest()) sendAct({ a: 'scoop' }); else G.poops.removeFloor(p); },
+  scoopTray() { if (isGuest()) sendAct({ a: 'scoop' }); else G.poops.removeTray(); },
+  pressTV() { if (isGuest()) sendAct({ a: 'tv' }); else G.tv.press(); },
+  setDoor(n, open) { if (isGuest()) { if (G.world.doorOpen(n) !== open) sendAct({ a: 'door', n }); G.world.setDoor(n, open); } else { G.world.setDoor(n, open); thud(open ? 160 : 120, 0.2); } },
+  caught() {
+    const c = G.cat, L = G.lady.name; if (!c) return;
+    leaveCat(`👵 Gotcha! ${L} scoops up ${c.name} — you're ${L} again`, 'warn');
+    if (isGuest()) sendAct({ a: 'pick', cat: c.id, force: 1 }); else pickUpCat(c, true);
+  },
+  hit(car) {
+    const P = G.player, L = G.lady;
+    thud(70, 0.6); hiss(0.2, 0.2); G.seat = null;
+    P.dead = true; P.angry = false; ladyAI.reset(); P.pos.set(clamp(P.pos.x + car.dir * 1.6, -15, 15), 0, car.z < 15 ? 11.0 : 18.9);
+    L.day = G.day;
+    toast(`🚗 ${L.name} was hit by a car… she's gone. Lay her to rest (E beside her), then adopt a new cat lady at the carrier box in the living room`, 'bad');
+    saveGame();
+  },
+});
+
+/** become this cat */
+function playAsCat(c) {
+  if (!c || G.cat) return;
+  if (c.dead) return;
+  if (c.fighting || c.love || c.jump || c.ctl) { toast(`${c.name} is busy — try again in a moment`, 'warn'); return; }
+  if (G.carried === c && isGuest()) { sendAct({ a: 'drop' }); }
+  else if (G.carried) putDownCat();
+  closePanels();
+  if (isGuest()) sendAct({ a: 'be', cat: c.id }); else takeCat(c, 'h');
+  enterCat(c);
+  toast(`🐾 You are ${c.name}! WASD walk · Shift run · Space jump · E use · click to swipe. Look at ${G.lady.name} up close to be her again`, 'good');
+}
+/** the local half: camera, toolbar, and the old lady starts looking after herself */
+function enterCat(c) {
+  const P = G.player;
+  G.cat = c; G.matchSel = null; petting = null; mouseDown = false;
+  if (!P.avatar) { P.avatar = makeAvatar(ladyLabel(), isGuest() ? LADY_GREEN : LADY_LOOKS[G.lady.look % LADY_LOOKS.length], 7 + G.lady.look * 5); P.seen = false; }
+  P.npc = true; ladyAI.begin(); catCam.start(c); showCatBar(true);
+}
+/** host: a player ('h' me, 'g' my guest) takes hold of a cat */
+function takeCat(c, owner) {
+  if (c.act === 'lap' || c.act === 'toLap') c.leaveLap(); else c.endPlay();
+  if (c.sleeping) { c.sleeping = false; if (c.act === 'asleep' || c.act === 'goSleep') c.act = 'idle'; }
+  c.tvAt = null; c.path = []; c.ctl = { owner, mx: 0, mz: 0, run: false };
+}
+function dropCat(c) { if (!c) return; c.ctl = null; c.group.visible = true; if (c.act === 'ctl') { c.act = 'idle'; c.idlePose = 'sit'; c.actT = 2; } }
+/** back to the old lady */
+function leaveCat(msg, kind = '') {
+  const c = G.cat, P = G.player; if (!c) return;
+  if (isGuest()) { sendAct({ a: 'unbe' }); c.group.visible = true; } else dropCat(c);
+  G.cat = null; P.npc = false; P.angry = false; P.avatar?.dispose(); P.avatar = null; P.tool = 0;
+  ladyAI.reset(); showCatBar(false); showHeld();
+  P.pitch = clamp(P.pitch, -0.6, 0.3);
+  if (msg) toast(msg, kind);
+}
+/** forget all of it (new game, title screen) */
+function resetCatPlay() {
+  G.cats.forEach((c) => (c.ctl = null));
+  const P = G.player; P.avatar?.dispose(); P.avatar = null; P.npc = P.dead = P.angry = false;
+  G.cat = null; G.lady = { name: LADY_NAMES[0], look: 0, gone: 0 }; ladyAI.reset(); showCatBar(false);
+}
+/** a gravestone for an old lady; she lies among the cats */
+function buryLady(L) {
+  const g = G.graves.add({ id: getNextId(), lady: true, look: L.look | 0, name: String(L.name).slice(0, 16), sex: 'female', months: 12 * (71 + (String(L.name).length * 7) % 19), cause: 'a car accident', day: L.day || G.day });
+  setNextId(getNextId() + 1); addGraveCollider(g);
+  saveGame();
+}
+const ladyLabel = () => (G.net && playerName() !== 'Player' ? playerName() : G.lady.name);
+function layLadyToRest(quiet = false) {
+  const L = G.lady, P = G.player; if (!P.dead || L.buried) return;
+  L.buried = true; P.avatar.g.visible = false; P.pos.set(0, 0, -60);
+  if (isGuest()) sendAct({ a: 'buryLady', L: { name: ladyLabel(), look: L.look, day: L.day } }); else buryLady({ ...L, name: ladyLabel() });
+  if (!quiet) toast(`${L.name} was laid to rest in the garden 🕊️ — adopt a new cat lady at the carrier box in the living room`, 'good');
+  saveGame();
+}
+function adoptLady() {
+  const P = G.player, S = G.world.spawn; if (!P.dead) return;
+  layLadyToRest(true);
+  const n = (G.lady.gone ?? 0) + 1;
+  G.lady = { name: LADY_NAMES[n % LADY_NAMES.length], look: n % LADY_LOOKS.length, gone: n };
+  P.dead = false; P.pos.set(S.x - 0.6, 0, S.z); P.yaw = S.yaw; P.pitch = -0.08; G.seat = null;
+  leaveCat(`📦 You adopted a cat lady! Welcome home, ${G.lady.name} 👵`, 'good'); chime();
+  saveGame();
+}
+/** the cat I was playing has died */
+function catLost() {
+  const c = G.cat, L = G.lady.name, taken = !c.dead;
+  if (!G.player.dead) { leaveCat(taken ? `🦹 ${c.name} is in the sack! You're ${L} again — grab the spray bottle (4) and get after them!` : `🪦 ${c.name} is gone… you're ${L} again`, 'bad'); return; }
+  const next = G.cats.filter((o) => !o.dead && !o.ctl).sort((a, b) => Math.hypot(a.x - c.x, a.z - c.z) - Math.hypot(b.x - c.x, b.z - c.z))[0];
+  if (!next) { toast('The house is empty… but word gets around, and someone new moves in', 'warn'); adoptLady(); return; }
+  if (isGuest()) { sendAct({ a: 'unbe' }); sendAct({ a: 'be', cat: next.id }); } else { dropCat(c); if (next.fighting) endFight(next, false); next.love = null; takeCat(next, 'h'); }
+  c.group.visible = true; G.cat = next; catCam.start(next);
+  toast(`🐾 You are ${next.name} now`, 'warn');
+}
+
+/** carry out something the cat does (on the host; R is set when it's the guest's cat) */
+function doCat(c, what, n) {
+  const W = G.world, k = c.ctl; if (!k || c.dead) return;
+  if (what === 'meow') { meow(c.pitch(), 0.5, c.age < 2 ? 0.7 : 1); spawnIcon(c, '🎵'); return; }
+  if (c.jump || c.act === 'carried') return;
+  if (what === 'sleep') {
+    if (c.sleeping) { if (c.energy <= 1.5) toast(`${c.name} is too tired to get up yet`); c.stirAwake(); return; }
+    if (c.fighting || c.love || c.act === 'poop' || c.act === 'eat') return;
+    c.fallAsleep(); toast(`${c.name} curls up for a nap 💤 · move to get up`); return;
+  }
+  if (what === 'fight') {
+    k.swipeT = 0.35; hiss(0.25, 0.25);
+    const o = c.partner;
+    if (c.fighting && o) {   // land one: a few good swipes and they've had enough
+      dust((c.x + o.x) / 2, (c.z + o.z) / 2);
+      if (o.undead) return;
+      o.health = Math.max(1, o.health - 1.2); k.hits = (k.hits ?? 0) + 1;
+      if (k.hits >= 6) { k.hits = 0; endFight(c, false); o.scare(3, c.x, c.z); toast(`${c.name} won! ${o.name} runs off`, 'good'); }
+      return;
+    }
+    const t = nearCat(G, c); if (!t || c.act !== 'ctl') return;
+    if (t.fighting) return;
+    for (const [x, y] of [[c, t], [t, c]]) { x.endPlay(); x.wake(true); if (x !== c) { x.love = null; x.leavePerch(); } x.jump = null; x.y = 0; x.path = []; x.fighting = true; x.partner = y; x.fx = x.fz = undefined; x.act = 'fight'; x.fightT = 14; x.stress = Math.max(x.stress, 5); }
+    k.hits = 0; hiss(0.5, 0.8); toast(`💢 ${c.name} vs ${t.name}! Keep clicking to swipe · run away to break it off`, 'bad');
+    return;
+  }
+  if (c.fighting || c.love || c.sleeping) return;
+  if (what === 'jump') {
+    if (c.act !== 'ctl' && c.act !== 'perched' && c.act !== 'lap') return;
+    if (c.act === 'lap') { c.leaveLap(); return; }
+    const st = !remoteCtx && G.seat;   // she's sitting down: her lap is the best seat in the house
+    if (st && G.lapCat?.act === 'toLap') G.lapCat.leaveLap();   // first come, first served
+    if (st && catTarget(G, c, n ?? 0)?.kind === 'lady' && !G.lapCat && c.act === 'ctl' && Math.hypot(st.x - c.x, st.z - c.z) < 1.3) { const s = c.lapSpots(); G.lapCat = c; c.lapFrom = { x: c.x, z: c.z }; c.startJump(s.lap.x, s.lap.y, s.lap.z, 'lap', 0.25); return; }
+    const t = jumpTarget(G, c, n ?? c.yaw + Math.PI);
+    if (t?.perch) { c.releasePerch(); c.perch = t.perch; t.perch.occ = c; c.startJump(t.perch.x, t.perch.y, t.perch.z, 'perched'); return; }
+    if (t?.win) { const w = t.win; c.releasePerch(); c.win = c.inside ? { ...w, in: w.out } : w; c.startJump(w.x, w.sill + 0.02, w.z, 'winSill', 0.3); return; }
+    if (c.perch) { c.leavePerch(); return; }
+    // just a hop
+    const q = { x: c.x + Math.sin(c.yaw) * 0.55, z: c.z + Math.cos(c.yaw) * 0.55 }, ok = c.steering && W.free(q, 0.2) && W.inHouse(q.x, q.z) === c.inside && !(c.x < -10 || c.x > 10);
+    c.startJump(ok ? q.x : c.x, 0, ok ? q.z : c.z, 'idle', 0.4); return;
+  }
+  if (c.act !== 'ctl') { if (c.perch) toast('Hop down first (Space)'); return; }
+  if (what === 'bowl') {
+    if (G.bowl.food <= 0) { toast('The bowl is empty… meow at someone about it 🥣'); return; }
+    if (c.hunger < 5) { toast(`${c.name} is full`); return; }
+    c.yaw = Math.atan2(W.bowl.x - c.x, W.bowl.z - c.z); c.act = 'eat'; c.eatT = 3; return;
+  }
+  if (what === 'poop' || what === 'tray') {
+    if (G.time < (k.poopAt ?? 0)) { toast(`${c.name} doesn't need to go right now`); return; }
+    k.poopAt = G.time + 30;
+    if (what === 'tray' && !G.poops.trayFull) { const t = W.tray; c.startJump(t.x, t.y - 0.02, t.z, 'trayPoop', 0.15); return; }
+    c.startPoop(false); return;
+  }
+  if (what === 'mate') {
+    const t = nearCat(G, c, 1.6, (o) => !canBreed(c, o)) ?? nearCat(G, c, 1.6);
+    if (!t) { toast('Get closer to another cat first 💞'); return; }
+    if (t.fighting || t.ctl || t.jump) { toast(`${t.name} is busy`); return; }
+    breed(c, t); return;
+  }
+  if (what === 'play') { if (!startPlay(c)) toast('Nobody nearby wants to play right now'); return; }
+}
+/** me, as a cat: do it here, or ask the host to */
+function catDo(what, n) {
+  const c = G.cat; if (!c) return;
+  if (isGuest()) { if (what === 'meow') meow(c.pitch(), 0.5); sendAct({ a: 'cat', do: what, n }); } else doCat(c, what, n);
+}
+function catKey(i) { if (!G.cat || G.paused || panelOpen() || !G.playing) return; const a = CAT_ACTS[i].do; if (a === 'fight') catSwipe(); else catDo(a); }
+/** claws out: the old lady if she's in reach, otherwise the nearest cat */
+function catSwipe() {
+  const c = G.cat, P = G.player; if (!c || c.dead || c.sleeping || c.jump) return;
+  if (G.time < (catSwipe.at ?? 0)) return; catSwipe.at = G.time + 0.28;
+  const d = Math.hypot(P.pos.x - c.x, P.pos.z - c.z), t = catTarget(G, c, catCam.yaw);
+  if (!P.dead && !c.fighting && !c.perch && d < 1.05 && (t?.kind === 'lady' || !nearCat(G, c, 0.9))) {
+    if (c.ctl) c.ctl.swipeT = 0.35; else sendAct({ a: 'cat', do: 'swipe' });
+    ladyAI.scratched(); return;
+  }
+  catDo('fight');
+}
+function catInteract() {
+  const c = G.cat, t = catTarget(G, c, catCam.yaw); if (!t || c.sleeping) return;
+  switch (t.kind) {
+    case 'lady': leaveCat(`👵 You're ${G.lady.name} again`, 'good'); break;
+    case 'body': layLadyToRest(); break;
+    case 'carrier': adoptLady(); break;
+    case 'door': if (isGuest()) sendAct({ a: 'door', n: t.n }); else toggleDoor(t.n); break;
+    case 'deadCat': layToRest(t.cat); break;
+    default: catDo(t.kind);
+  }
+}
+function catPrompt() {
+  const c = G.cat, L = esc(G.lady.name);
+  if (c.sleeping) return `💤 ${esc(c.name)} is asleep · ${c.energy <= 1.5 ? 'too tired to get up yet' : 'move to wake up'}`;
+  if (c.fighting) return '💢 Click to swipe · run away to break it off';
+  const t = catTarget(G, c, catCam.yaw), at = c.act === 'ctl' || !c.ctl;
+  if (t?.kind === 'lady') return `👵 <b>${L}</b>${ladyAI.angry ? ' is after you!' : ''} · [E] be ${L} again · click to scratch her${G.seat && G.lapCat?.act !== 'lap' && !isGuest() ? ' · [Space] sit on her lap' : ''}`;
+  if (t?.kind === 'body') return `🪦 <b>${L}</b> · [E] lay her to rest`;
+  if (t?.kind === 'carrier') return '📦 [E] Adopt a cat lady 👵';
+  if (t?.kind === 'bowl') return `[E] Eat (${G.bowl.food}/${G.bowl.max} in the bowl)`;
+  if (t?.kind === 'tray') return G.poops.trayFull ? 'The litter tray is full · [E] go next to it' : '[E] Use the litter tray';
+  if (t?.kind === 'door') return `[E] Push the ${t.n} door ${G.world.doorOpen(t.n) ? 'shut' : 'open'}`;
+  if (t?.kind === 'deadCat') return `<b>${esc(t.cat.name)}</b> 🪦 · [E] lay to rest`;
+  const j = at || c.perch ? jumpTarget(G, c, catCam.yaw) : null;
+  if (j?.win) return `[Space] Climb ${c.inside ? 'out of' : 'in through'} the window`;
+  if (j?.perch) return '[Space] Jump up';
+  if (G.people.kid?.name === c.name && G.people.kid.state === 'stalk') return '🦹 The kitnapper is after you! Run indoors!';
+  if (ladyAI.angry) return `🏃 ${L} is chasing you!`;
+  if (c.needPoop) return '💩 You need to go · find the litter tray, or press 3';
+  if (c.hungry) return '🍖 You\'re hungry · find the bowl in the kitchen';
+  return c.perch ? '[Space] Hop down' : '';
+}
+/** every frame while I'm a cat */
+function updateCatPlay(dt) {
+  const c = G.cat;
+  if (!G.cats.includes(c) || c.dead) { catLost(); return; }
+  let fw = (keys.KeyW || keys.ArrowUp ? 1 : 0) - (keys.KeyS || keys.ArrowDown ? 1 : 0), st = (keys.KeyD || keys.ArrowRight ? 1 : 0) - (keys.KeyA || keys.ArrowLeft ? 1 : 0), run = !!(keys.ShiftLeft || keys.ShiftRight);
+  if (stick.x || stick.y) { fw = stick.y; st = stick.x; run = stick.run; }
+  if (panelOpen() || G.map) fw = st = 0;
+  const l = Math.max(1, Math.hypot(fw, st)), s = Math.sin(catCam.yaw), k = Math.cos(catCam.yaw);
+  const mx = (-s * fw + k * st) / l, mz = (-k * fw - s * st) / l;
+  if (isGuest()) G.catMove = [+mx.toFixed(2), +mz.toFixed(2), run ? 1 : 0]; else if (c.ctl) Object.assign(c.ctl, { mx, mz, run });
+  ladyAI.update(dt, c);
+  if (G.cat) G.player.angry = ladyAI.angry;
+}
+function placeCamera(dt) {
+  if (!G.cat) return;
+  catCam.update(dt, G.cat);
+  playerMarker.position.set(G.cat.x, 5, G.cat.z); playerMarker.rotation.y = catCam.yaw + Math.PI / 4;
 }
 
 // ------------------------------------------------------------------ main loop
@@ -984,25 +1292,28 @@ function frame(now) {
       G.time += dt;
       if (guest) guestTime(dt);
       else { worldTick = true; updateTime(dt); worldTick = false; }
-      movePlayer(dt);
+      if (G.cat) updateCatPlay(dt);
+      if (!G.cat) movePlayer(dt);
       G.world.updateDoors(dt);
       petting = null;
       let sprayCat = null;
-      if (locked && mouseDown && !panelOpen() && !G.map) {
+      if (locked && mouseDown && !panelOpen() && !G.map && !G.cat) {
         if (G.tool === 0) {
           const c = catAlongRay(3.0);
           if (c && !c.dead) { if (!guest) c.pat(dt); petting = c; }   // a guest's pats are sent to the host
         } else if (G.tool === 3 && G.water > 0) {
           emitSpray(dt); G.water = Math.max(0, G.water - 22 * dt); spray(true);
           sprayHitT -= dt;
-          const c = catAlongRay(4.2, 0.12);
-          const zo = c ? null : lookedAtZombie(4.2);
+          const kid = lookedAtKid();
+          if (kid) { sprayCat = { id: KID_ID }; if (!guest) { worldTick = true; G.people.sprayed(); worldTick = false; } }
+          const c = kid ? null : catAlongRay(4.2, 0.12);
+          const zo = c || kid ? null : lookedAtZombie(4.2);
           if (zo) sprayCat = zo;
           if (zo && !guest && sprayHitT <= 0) { sprayHitT = 0.5; sprayZombie(zo); }
           if (c && !c.dead) sprayCat = c;
           if (c && !c.dead && sprayHitT <= 0 && !guest) { sprayHitT = 0.5; sprayHit(c); }
           // a good spritz waters a plant
-          const pl = c ? null : lookedAtPlant();
+          const pl = c || kid ? null : lookedAtPlant();
           if (pl && (pl.state === 'ok' || pl.state === 'brown')) {
             plantSprayT += dt;
             if (plantSprayT >= 0.5) { plantSprayT = -1e9; if (guest) sendAct({ a: 'water', i: pl.i }); else waterPlant(pl); }   // once per press
@@ -1027,9 +1338,11 @@ function frame(now) {
       worldTick = !guest;
       G.birds.update(dt, G);
       G.traffic.update(dt, G, guest);
-      if (!G.seat) G.traffic.push(G.player.pos);
+      G.people.update(dt, guest); breakingNews(guest);
+      if (!G.seat && !G.cat) G.traffic.push(G.player.pos);
       worldTick = false;
-      { const P = G.player.pos, L = G.world.laptop, room = G.world.roomAt(P.x, P.z);
+      placeCamera(dt); if (G.cat) held.visible = false;
+      { const P = G.cat ? new THREE.Vector3(G.cat.x, 0, G.cat.z) : G.player.pos, L = G.world.laptop, room = G.world.roomAt(P.x, P.z);
         G.laptop.update(dt, room === 'bed' && Math.hypot(P.x - L.x, P.z - L.z) < 7);
         G.tv.update(dt, P, room === 'liv'); }
       G.poops.update(G.time);
@@ -1040,7 +1353,7 @@ function frame(now) {
       saveT -= dt; if (saveT <= 0) { saveT = 20; saveGame(); }
     }
     else { G.spook.quiet(); if (G.title) title.update(dt); }
-    if (G.others.length) updateAvatars(dt);
+    if (G.others.length || G.player.avatar) updateAvatars(dt);
     if (isHost()) hostSend(dt);
     renderer.render(scene, G.map ? mapCam : camera);
   }
@@ -1054,9 +1367,9 @@ let netT = 0, netSlowT = 0, netPoseT = 0, lastSlow = {};
 const playerName = () => ($('coop-name').value.trim() || localStorage.getItem(NAME_KEY) || 'Player').slice(0, 14);
 
 /** run fn as if the guest (R) were the one playing: their aim, tool, arms and matchmaker pick */
-function asRemote(R, fn, hint) {
+function asRemote(R, fn, hint, quiet = false) {
   const saved = { player: G.player, carried: G.carried, tool: G.tool, matchSel: G.matchSel, seat: G.seat };
-  remoteCtx = { R, hint };
+  remoteCtx = { R, hint, quiet };
   Object.assign(G, { player: R, carried: R.carried, tool: R.tool, matchSel: R.matchSel, seat: null });
   try { return fn(); } finally {
     R.carried = G.carried; R.matchSel = G.matchSel;
@@ -1066,10 +1379,10 @@ function asRemote(R, fn, hint) {
 
 // ---- the other player's body: a little old lady in a pastel dress with wild grey hair (host: blue, guest: green)
 // (the same lady as on the title screen: src/lady.js)
-function makeAvatar(name, color) {
+function makeAvatar(name, color, seed = color === LADY_BLUE ? 11 : 23) {
   const std = (c, r = 0.8) => new THREE.MeshStandardMaterial({ color: c, roughness: r });
   const mesh = (geo, m, x, y, z, parent) => { const o = new THREE.Mesh(geo, m); o.position.set(x, y, z); parent.add(o); return o; };
-  const L = makeLady(color, color === LADY_BLUE ? 11 : 23);
+  const L = makeLady(color, seed);
   const tool = L.hand;   // the right hand holds the current tool
   const tools = [
     null,
@@ -1094,13 +1407,15 @@ function makeOther(name, remote) {
   return P;
 }
 function setPose(P, p) {
-  const [x, ey, z, yaw, pitch] = p;
+  const [x, ey, z, yaw, pitch, fl = 0] = p;
+  P.dead = fl === 1; P.npc = fl > 1; P.angry = fl === 3;
   P.pos.set(x, 0, z); P.eye.set(x, ey, z); P.yaw = yaw; P.pitch = pitch;
   P.dir.set(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
 }
-const myPose = () => { const P = G.player; return [+P.pos.x.toFixed(3), +P.eye.y.toFixed(3), +P.pos.z.toFixed(3), +P.yaw.toFixed(3), +P.pitch.toFixed(3)]; };
+const myPose = () => { const P = G.player; return [+P.pos.x.toFixed(3), +P.eye.y.toFixed(3), +P.pos.z.toFixed(3), +P.yaw.toFixed(3), +P.pitch.toFixed(3), P.dead ? 1 : P.npc ? (P.angry ? 3 : 2) : 0]; };
 function updateAvatars(dt) {
-  for (const P of G.others) {
+  for (const P of G.player.avatar ? [...G.others, G.player] : G.others) {
+    if (P === G.player && (G.lady.buried || (P.dead && P.pos.z < -50))) { P.avatar.g.visible = false; continue; }
     const g = P.avatar.g, k = P.seen ? Math.min(1, dt * 12) : 1; P.seen = true;
     g.position.x += (P.pos.x - g.position.x) * k; g.position.z += (P.pos.z - g.position.z) * k;
     let da = P.yaw - g.rotation.y; while (da > Math.PI) da -= 6.283; while (da < -Math.PI) da += 6.283;
@@ -1119,15 +1434,19 @@ function updateAvatars(dt) {
     A.fig.rotation.z = sw * 0.04;
     A.head.rotation.x = clamp(P.pitch * 0.6, -0.5, 0.5);
     // arms: swing while walking, both forward when carrying a cat, the right one raised a little to hold a tool
-    const carrying = G.cats.some((c) => c.act === 'carried' && (c.carrier === P || (isGuest() && c.cb === 'h')));
+    const carrying = G.cats.some((c) => c.act === 'carried' && (c.carrier === P || (isGuest() && P !== G.player && c.cb === 'h')));
     const tool = carrying ? 0 : P.tool;
     A.tools.forEach((t, i) => t && (t.visible = i === tool));
     A.arms[0].rotation.x = carrying ? 0.9 : seated ? 0.5 : sw * 0.35;
     A.arms[1].rotation.x = carrying ? 0.9 : tool ? 0.7 : seated ? 0.5 : -sw * 0.35;
-    g.visible = !G.map;
+    if (P.angry) { A.arms[0].rotation.x = 1.35 + sw * 0.25; A.arms[1].rotation.x = 1.35 - sw * 0.25; A.up.rotation.x = -0.18; }   // after that cat!
+    A.fig.rotation.x = P.dead ? Math.PI / 2 : 0;   // flat on her back
+    if (P.dead) { A.fig.position.y = 0.17; A.stand.visible = true; A.sit.visible = false; A.up.position.y = 0.74; A.up.rotation.x = 0; A.arms[0].rotation.x = A.arms[1].rotation.x = 0; }
+    g.visible = !G.map && g.position.z > -40;
   }
 }
 function removeOthers() {
+  for (const c of G.cats) if (c.ctl?.owner === 'g') dropCat(c);
   for (const P of G.others) {
     P.avatar.dispose();
     const c = P.carried;   // the guest had a cat in their arms: set it down where they stood
@@ -1150,7 +1469,7 @@ function hostMsg(m) {
     return;
   }
   if (!R) return;
-  if (m.t === 'pose') { setPose(R, m.p); R.tool = m.tool; R.pat = m.pat; R.spray = m.spray; return; }
+  if (m.t === 'pose') { setPose(R, m.p); R.tool = m.tool; R.pat = m.pat; R.spray = m.spray; if (m.cm) { const c = G.cats.find((x) => x.ctl?.owner === 'g'); if (c) [c.ctl.mx, c.ctl.mz, c.ctl.run] = m.cm; } return; }
   if (m.t === 'bye') { guestLeft(); return; }
   if (m.t !== 'act' || !G.playing) return;
   if (m.p) setPose(R, m.p);
@@ -1160,10 +1479,14 @@ function hostMsg(m) {
     case 'use': R.tool = m.tool; asRemote(R, primary, hint); break;
     case 'door': if (G.world.doors[m.n]) asRemote(R, () => toggleDoor(m.n)); break;
     case 'adopt': asRemote(R, adoptCat); break;
-    case 'bowl': asRemote(R, () => useKibble(null), null); break;
-    case 'scoop': asRemote(R, useScoop); break;
-    case 'tv': asRemote(R, pressTV); break;
-    case 'pick': if (cat && !R.carried && cat.act !== 'carried') asRemote(R, () => pickUpCat(cat)); break;
+    case 'bowl': asRemote(R, () => useKibble(null), null, R.npc); break;
+    case 'scoop': asRemote(R, useScoop, undefined, R.npc); break;
+    case 'tv': asRemote(R, pressTV, undefined, R.npc); break;
+    case 'pick': if (cat && !R.carried && cat.act !== 'carried') { if (m.force && cat.ctl?.owner === 'g') dropCat(cat); asRemote(R, () => pickUpCat(cat, !!m.force)); } break;
+    case 'be': if (cat && !cat.dead && !cat.ctl && !cat.fighting && !cat.love && cat.act !== 'carried') takeCat(cat, 'g'); else G.net.send({ t: 'nocat' }); break;
+    case 'unbe': dropCat(G.cats.find((x) => x.ctl?.owner === 'g')); break;
+    case 'cat': { const c = G.cats.find((x) => x.ctl?.owner === 'g'); if (c) { if (m.do === 'swipe') c.ctl.swipeT = 0.35; else asRemote(R, () => doCat(c, String(m.do), m.n)); } break; }
+    case 'buryLady': if (m.L) buryLady(m.L); break;
     case 'drop': if (R.carried) asRemote(R, () => putDownCat()); break;
     case 'rename': if (cat) cat.setName(String(m.name ?? '')); break;
     case 'bury': if (cat?.dead) asRemote(R, () => layToRest(cat)); break;
@@ -1181,6 +1504,7 @@ function hostRemoteHolds(dt) {
     if (R.pat) { const c = G.cats.find((x) => x.id === R.pat); if (c && !c.dead && Math.hypot(c.x - R.pos.x, c.z - R.pos.z) < 3.5) c.pat(dt); }
     R.sprayHitT -= dt;
     if (R.spray && R.sprayHitT <= 0) {
+      if (R.spray === KID_ID) { const k = G.people.kid; R.sprayHitT = 0.5; if (k && Math.hypot(k.x - R.pos.x, k.z - R.pos.z) < 5.5) { worldTick = true; G.people.sprayed(); worldTick = false; } continue; }
       const zo = G.spook.zombies.find((x) => x.id === R.spray);
       if (zo) { R.sprayHitT = 0.5; zo.scare(4, R.pos.x, R.pos.z); continue; }
       const c = G.cats.find((x) => x.id === R.spray);
@@ -1201,8 +1525,8 @@ function hostSend(dt) {
   netT = 0.1;
   G.net.send({
     t: 'snap', time: +G.t.toFixed(2), day: G.day, paused: G.paused || !G.playing, bowl: G.bowl.food, bag: G.bag,
-    doors: [G.world.doorOpen('front'), G.world.doorOpen('back')], tv: [G.tv.on, G.tv.ch], hp: myPose(), ht: G.tool,
-    cats: G.cats.map((c) => c.netFast()), fx: netFx, z: G.spook.net(), zd: G.spook.danceNight, car: G.traffic.net(),
+    doors: [G.world.doorOpen('front'), G.world.doorOpen('back')], tv: [G.tv.on, G.tv.ch, G.tv.rep >= 0 ? +G.tv.rep.toFixed(1) : -1], hp: myPose(), ht: G.tool,
+    cats: G.cats.map((c) => c.netFast()), fx: netFx, z: G.spook.net(), zd: G.spook.danceNight, car: G.traffic.net(), pp: G.people.net(),
   });
   netFx = [];
   if (netSlowT <= 0) {
@@ -1223,6 +1547,7 @@ function guestMsg(m) {
   if (m.t === 'bye') { endGuest('The host has closed their game.'); return; }
   if (!G.playing) return;
   if (m.t === 'toast') toast(m.msg, m.kind);
+  else if (m.t === 'nocat') { if (G.cat && !G.player.dead) leaveCat('That cat is busy — try again in a moment', 'warn'); }
   else if (m.t === 'snap') applySnap(m);
   else if (m.t === 'slow') applySlow(m);
 }
@@ -1233,14 +1558,15 @@ function applySnap(m) {
   if (m.bowl !== G.bowl.food) { G.bowl.food = m.bowl; G.world.setBowl(m.bowl); }
   G.bag = m.bag;
   ['front', 'back'].forEach((n, i) => { if (G.world.doorOpen(n) !== m.doors[i]) G.world.setDoor(n, m.doors[i]); });
-  const [on, ch] = m.tv;
+  const [on, ch, rep = -1] = m.tv;
   if (on !== G.tv.on || (on && ch !== G.tv.ch)) {
     if (!on) G.tv.setPower(false);
     else { G.tv.ch = Math.min(ch, G.tv.channels.length - 1); if (G.tv.on) { G.tv.staticT = 0.5; G.tv.startVideo(); } else G.tv.setPower(true); }
   }
+  if (on && rep >= 0 && rep < 12 && G.tv.rep < 0) { G.tv.report(); G.tv.rep = rep; }
   if (G.others[0]) { setPose(G.others[0], m.hp); G.others[0].tool = m.ht ?? 0; }
   for (const a of m.cats) G.cats.find((c) => c.id === a[0])?.applyFast(a);
-  G.spook.applyNet(m.z, m.zd); G.traffic.applyNet(m.car);
+  G.spook.applyNet(m.z, m.zd); G.traffic.applyNet(m.car); G.people.applyNet(m.pp);
   for (const f of m.fx ?? []) {
     if (f[0] === 'i') { const c = G.cats.find((x) => x.id === f[1]); if (c) spawnIcon(c, f[2], f[3]); }
     else if (f[0] === 'd') dust(f[1], f[2]);
@@ -1272,7 +1598,7 @@ function guestSend(dt, petting, sprayCat) {
   netPoseT -= dt;
   if (netPoseT > 0 || !G.net.connected) return;
   netPoseT = 1 / 15;
-  G.net.send({ t: 'pose', p: myPose(), tool: G.tool, pat: petting?.id ?? 0, spray: sprayCat?.id ?? 0 });
+  G.net.send({ t: 'pose', p: myPose(), tool: G.tool, pat: petting?.id ?? 0, spray: sprayCat?.id ?? 0, ...(G.cat ? { cm: G.catMove } : {}) });
 }
 function guestTime(dt) {
   if (!G.hostPaused) G.t += dt;
@@ -1423,8 +1749,9 @@ function gameData() {
     v: 1, savedAt: Date.now(), hr: G.t / HOUR, day: G.day, bowl: G.bowl.food, bag: G.bag, water: G.water, stats: G.stats, startDate: G.startDate,
     player: { x: +P.pos.x.toFixed(2), z: +P.pos.z.toFixed(2), yaw: +P.yaw.toFixed(3), pitch: +P.pitch.toFixed(3) },
     doors: { front: G.world.doorOpen('front'), back: G.world.doorOpen('back') },
-    cats: G.cats.map((c) => c.toJSON()), nextId: getNextId(),
+    cats: [...G.cats, ...(G.people.loot ? [G.people.loot] : [])].map((c) => c.toJSON()), nextId: getNextId(), people: G.people.toJSON(),
     poops: G.poops.toJSON(), papers: G.papers.toJSON(), graves: G.graves.toJSON(), tv: G.tv.toJSON(), plants: G.plants.toJSON(), spook: G.spook.toJSON(),
+    lady: { ...G.lady, dead: !!P.dead }, playing: G.cat && !isGuest() ? G.cat.id : 0,
   };
 }
 function readSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); return s?.v === 1 ? s : null; } catch { return null; } }
@@ -1443,6 +1770,11 @@ async function boot() {
   G.frames = new Frames(scene, G.world.frames);
   G.laptop = new Laptop(scene, G.world.laptop);
   G.tv = new TV(scene, G.world.tv);
+  G.tv.onReport = () => { G.people.news = 0; };
+  G.people = new People({
+    G, scene, toast, take: sackCat, give: unsackCat, scaredOff: catsRejoice,
+    lost(c) { G.stats.stolen = (G.stats.stolen ?? 0) + 1; c.dispose(); toast(`😿 The kitnapper got away with ${c.name}… you won't see them again`, 'bad'); saveGame(); },
+  });
   G.plants = new Plants(scene, G.world.plants);
   G.spook = new Spook({
     G, scene, hemi, sun, isGuest, toast,
@@ -1451,7 +1783,7 @@ async function boot() {
   G.world.setBowl(G.bowl.food);
   selectTool(0);
   updateTime(0);
-  window.__G = G; G.debug = { hand, camera, movePlayer, frame: (t) => frame(t), title: () => title, openCard, layToRest, openPaper, openGrave, saveGame }; // debug hook
+  window.__G = G; G.debug = { hold: (on) => { mouseDown = on; locked = true; }, hand, camera, movePlayer, frame: (t) => frame(t), title: () => title, openCard, layToRest, openPaper, openGrave, saveGame, playAsCat, catKey, catDo, catInteract, catSwipe, catCam, ladyAI, catTarget: () => catTarget(G, G.cat, catCam.yaw), jumpTarget: () => jumpTarget(G, G.cat, catCam.yaw), catPrompt }; // debug hook
   refreshMenu();
   title.start();
   requestAnimationFrame(frame);
@@ -1473,11 +1805,11 @@ function refreshMenu() {
   $('save-info').classList.toggle('hidden', !s);
 }
 function resetWorld() {
-  removeOthers();
+  removeOthers(); resetCatPlay();
   G.cats.forEach((c) => c.dispose()); G.cats = [];
   G.seat = null; G.lapCat = null; G.carried = null; held.visible = true;
   for (const p of G.world.perches) p.occ = null;
-  G.poops.clear(); G.papers.clear(); G.graves.clear(); clearGraveColliders(); G.birds.clear(); G.traffic.clear(); G.spook.reset(); G.spook.load(null);
+  G.poops.clear(); G.papers.clear(); G.graves.clear(); clearGraveColliders(); G.birds.clear(); G.traffic.clear(); G.people.loot?.dispose(); G.people.clear(); G.spook.reset(); G.spook.load(null);
   floaters.forEach((f) => scene.remove(f.s)); floaters.length = 0;
 }
 function startGame(save = null, { guest = false, lock = !guest } = {}) {
@@ -1491,7 +1823,7 @@ function startGame(save = null, { guest = false, lock = !guest } = {}) {
   G.world.hideInMap.forEach((o) => (o.visible = true));
   const W = G.world;
   if (save) {
-    Object.assign(G.stats, save.stats);
+    Object.assign(G.stats, { stolen: 0 }, save.stats);
     Object.assign(G, { t: (save.hr ?? save.t / 6) * HOUR, day: save.day, bag: save.bag, water: save.water ?? 100, startDate: save.startDate ?? new Date().toISOString() });
     G.bowl = { food: save.bowl, max: 5 };
     G.hourAbs = Math.floor(G.t / HOUR);
@@ -1501,14 +1833,20 @@ function startGame(save = null, { guest = false, lock = !guest } = {}) {
     G.graves.list.forEach(addGraveCollider);
     G.tv.load(save.tv);
     G.plants.load(save.plants, G.t / DAY);
-    G.spook.load(save.spook);
+    G.spook.load(save.spook); G.people.load(save.people);
     W.setDoor('front', !!save.doors?.front); W.setDoor('back', !!save.doors?.back);
     G.player.pos.set(save.player.x, 0, save.player.z); G.player.yaw = save.player.yaw; G.player.pitch = save.player.pitch;
     if (guest) { const s = W.spawn; G.player.pos.set(s.x, 0, s.z); G.player.yaw = s.yaw; G.player.pitch = -0.05; }   // a co-op guest arrives at the gate
+    if (!guest && save.lady) {
+      const { dead, ...L } = save.lady; G.lady = L; G.player.dead = !!dead;
+      const c = G.cats.find((x) => x.id === save.playing && !x.dead) ?? (dead ? G.cats.find((x) => !x.dead) : null);
+      if (c) { takeCat(c, 'h'); enterCat(c); if (L.buried) G.player.avatar.g.visible = false; }
+      else if (dead) { G.player.avatar = makeAvatar(L.name); adoptLady(); }
+    }
     G.playing = true;
     if (!guest) toast(`Welcome back! Day ${G.day} 🐾`, 'good');
   } else {
-    Object.assign(G.stats, { adopted: 0, born: 0, died: 0, high: 0, oldest: 0 });
+    Object.assign(G.stats, { adopted: 0, born: 0, died: 0, stolen: 0, high: 0, oldest: 0 });
     Object.assign(G, { bowl: { food: 3, max: 5 }, bag: 2, t: 8 * HOUR, day: 1, water: 100, startDate: new Date().toISOString() });
     W.setDoor('front', false); W.setDoor('back', false);
     G.tv.load(null);
@@ -1524,14 +1862,14 @@ function startGame(save = null, { guest = false, lock = !guest } = {}) {
   }
   G.world.setBowl(G.bowl.food);
   updateTime(0);
-  movePlayer(0); updateHud();   // place the camera now, in case the game starts paused (co-op)
+  if (G.cat) placeCamera(0); else movePlayer(0); updateHud();   // place the camera now, in case the game starts paused (co-op)
   if (lock) reqLock();
 }
 function statsHTML() {
-  const s = G.stats, score = s.oldest * 2 + s.high * 5 + s.born * 2 - s.died * 3;
+  const s = G.stats, score = s.oldest * 2 + s.high * 5 + s.born * 2 - (s.died + (s.stolen ?? 0)) * 3;
   const rating = score < 10 ? 'Kitten Sitter' : score < 30 ? 'Cat Friend' : score < 60 ? 'Cat Whisperer' : 'Cat Legend';
   const alive = G.cats.filter((c) => !c.dead).length;
-  return `🏆 Rating: <b>${rating}</b><br>🐱 Cats now: ${alive} · most at once: ${s.high}<br>🧓 Oldest cat: ${(s.oldest).toFixed(1)} days (~${ageText(ageMonths(s.oldest))})<br>📦 Cats adopted: ${s.adopted}<br>🍼 Kittens born: ${s.born}<br>🪦 Cats lost: ${s.died}<br>📅 Days played: ${G.day}`;
+  return `🏆 Rating: <b>${rating}</b><br>🐱 Cats now: ${alive} · most at once: ${s.high}<br>🧓 Oldest cat: ${(s.oldest).toFixed(1)} days (~${ageText(ageMonths(s.oldest))})<br>📦 Cats adopted: ${s.adopted}<br>🍼 Kittens born: ${s.born}<br>🪦 Cats lost: ${s.died}${s.stolen ? `<br>🦹 Cats stolen: ${s.stolen}` : ''}<br>📅 Days played: ${G.day}`;
 }
 /** stats from the pause menu: the game stays paused underneath */
 function showStats() {

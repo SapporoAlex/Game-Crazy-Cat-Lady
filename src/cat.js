@@ -5,7 +5,8 @@ import { meow, hiss, thud } from './audio.js';
 
 export const HOUR = 12;         // real seconds per game hour
 export const DAY = HOUR * 24;   // 288 s per game day
-export const NAMES = ['Pirka', 'Mochi', 'Freja', 'Odin', 'Zeus', 'Loki', 'Thor', 'Anko', 'Gombei', 'Luna', 'Bella', 'Oliver', 'Milo', 'Nala', 'Simba', 'Cleo', 'Tiger', 'Pumpkin', 'Whiskers', 'Biscuit', 'Muffin', 'Sushi', 'Tofu', 'Kiki', 'Momo', 'Nori', 'Haru', 'Yuki', 'Sora', 'Coco', 'Mittens', 'Shadow', 'Ginger', 'Oreo', 'Pepper', 'Maple', 'Waffles', 'Noodle', 'Pickles', 'Bean', 'Daisy', 'Willow', 'Jasper', 'Salem', 'Felix', 'Ziggy', 'Peaches', 'Taro', 'Miso'];
+export const NAMES = ['Pirka', 'Mochi', 'Freja', 'Odin', 'Zeus', 'Loki', 'Thor', 'Anko', 'Gombei', 'Luna', 'Bella', 'Oliver', 'Milo', 'Nala', 'Simba', 'Cleo', 'Tiger', 'Pumpkin', 'Whiskers', 'Biscuit', 'Muffin', 'Sushi', 'Tofu', 'Kiki', 'Momo', 'Nori', 'Haru', 'Yuki', 'Sora', 'Coco', 'Mittens', 'Shadow', 'Ginger', 'Oreo', 'Pepper', 'Maple', 'Waffles', 'Noodle', 'Pickles', 'Bean', 'Daisy', 'Willow', 'Jasper', 'Salem', 'Felix', 'Ziggy', 'Peaches', 'Taro', 'Miso',
+  'Catpool', 'Katrina', 'Alex', 'Davis', 'Naoki', 'Andrew', 'Jack', 'Minty', 'Hammy'];
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -49,6 +50,8 @@ export const getNextId = () => nextId;
 export const setNextId = (n) => { nextId = Math.max(nextId, n); };
 
 // fields that are saved / restored
+// a steered cat (cat.ctl, see catplay.js) drops back to the player's control from any of these
+const STEER = new Set(['idle', 'walk', 'greet', 'toBowl', 'toPerch', 'toTray', 'toWindow', 'goSleep', 'toTV', 'toLap', 'watchTV', 'sickLie', 'stalk', 'flee']);
 const FIGHT_HURT = 4.2;   // health a cat loses per game hour of fighting
 const SAVED = ['id', 'name', 'sex', 'coat', 'age', 'health', 'hunger', 'energy', 'stress', 'affection', 'sick', 'hungry', 'sleeping', 'dead', 'injured',
   'pregnant', 'pregT', 'cooldown', 'fatherId', 'causeOfDeath', 'motherId', 'kittens', 'kittenIds', 'yaw', 'needPoop', 'poopHour', 'poopedToday', 'deathDay', 'baseSpeed'];
@@ -145,10 +148,10 @@ export class Cat {
     const G = this.G;
     const old = this.age > 16;
     if (!this.sleeping) {
-      this.energy -= old ? rnd(1, 4) : rnd(0.5, 2.2);
+      this.energy -= (old ? rnd(1, 4) : rnd(0.5, 2.2)) * (this.ctl ? 0.4 : 1);   // more stamina while someone is playing as them
       if (this.energy <= 1) this.fallAsleep();
     } else {
-      this.energy += rnd(1, 3);
+      this.energy += rnd(1, 3) * (this.ctl ? 2 : 1);
       this.health = Math.min(100, this.health + 3);
       // cats are night owls: they nap through the afternoon and are up and about after dark
       if (this.energy > 8 && !(!G.isNight && G.hour >= 13 && G.hour < 18 && Math.random() < 0.5)) this.wake();
@@ -175,7 +178,7 @@ export class Cat {
         this.stress -= 2; this.energy -= 1;
         if (this.stress < 4) G.endFight(this, false);
       }
-    } else if (this.stress > 10 && !this.sleeping && !this.sick && this.age > 1.5 && Math.random() < 0.5) {
+    } else if (this.stress > 10 && !this.ctl && !this.sleeping && !this.sick && this.age > 1.5 && Math.random() < 0.5) {
       G.startFight(this);
     }
     if (this.sick) {
@@ -251,7 +254,7 @@ export class Cat {
     this.y = 0; this.prev = { x: this.x, z: this.z };
   }
   dodgeCar(car) {
-    if (this.dead || this.fighting) return;
+    if (this.dead || this.fighting || this.ctl) return;
     const toZ = car.z < 15 ? 11.1 : 18.9;
     this.scaredT = 2.5; this.wake(true); this.endPlay(); this.leavePerch();
     this.act = 'flee'; this.path = [{ x: this.x + car.dir * 0.8, z: toZ }];
@@ -259,6 +262,7 @@ export class Cat {
   }
 
   fallAsleep() { if (this.act === 'carried') { this.sleeping = true; return; }   // dozes off in your arms
+    if (this.ctl) { this.sleeping = true; this.endPlay(); if (!this.perch && !this.jump && this.act !== 'lap') this.act = 'asleep'; return; }   // curls up right there
     this.sleeping = true; this.stress = Math.max(0, this.stress - 1); this.act = 'goSleep'; this.path = []; this.actT = 0; this.endPlay(); }
   wake(force) {
     if (!this.sleeping && !force) return;
@@ -281,7 +285,7 @@ export class Cat {
   scare(t, fromX, fromZ) {
     if (this.dead) return;
     const G = this.G, W = G.world;
-    this.scaredT = Math.max(this.scaredT, t);
+    this.scaredT = Math.max(this.scaredT, this.ctl ? Math.min(t, 1.2) : t);
     this.wake(true); this.leavePerch(); this.endPlay();
     const inside = this.inside;
     let target = null;
@@ -405,7 +409,7 @@ export class Cat {
       this.act = 'asleep'; this.actT = 999; return;
     }
     // say hi to the player (only if they're on the same side of the walls)
-    const P = G.player.pos, dp = Math.hypot(P.x - this.x, P.z - this.z);
+    const P = G.player.pos, dp = G.player.dead ? 99 : Math.hypot(P.x - this.x, P.z - this.z);
     if (this.affection > 55 && dp < 6 && dp > 1.1 && Math.random() < 0.35 && this.age > 1 && W.inHouse(P.x, P.z) === inside) {
       if (this.goTo(P.x + rnd(-0.4, 0.4), P.z + rnd(-0.4, 0.4), 'greet')) return;
     }
@@ -456,6 +460,30 @@ export class Cat {
     return !this.path.length;
   }
 
+  // ------------------------------------------------------------ played by you (or a co-op friend): see catplay.js
+  get steering() { return !!this.ctl && Math.hypot(this.ctl.mx, this.ctl.mz) > 0.3; }
+  stirAwake() {
+    if (this.energy <= 1.5) return;   // too tired to get up yet
+    this.sleeping = false; if (this.act === 'asleep') this.act = 'ctl';
+  }
+  steer(dt) {
+    const c = this.ctl, m = Math.min(1, Math.hypot(c.mx, c.mz));
+    this.y = 0;
+    if (m < 0.1) {
+      c.still = (c.still ?? 0) + dt;
+      return { mode: this.patT > 0 ? 'purr' : c.still > 4 ? (this.sick ? 'sick' : 'sit') : 'stand', speed: 0 };
+    }
+    c.still = 0;
+    const sp = (c.run ? 3.9 : 1.7) * (1 - 0.4 * this.model.old) * (this.sick ? 0.6 : 1) * (this.age < 1.5 ? 0.85 : 1) * m;
+    const l = Math.hypot(c.mx, c.mz), dx = c.mx / l, dz = c.mz / l;
+    let da = Math.atan2(dx, dz) - this.yaw; while (da > Math.PI) da -= 6.283; while (da < -Math.PI) da += 6.283;
+    this.yaw += da * Math.min(1, dt * 12);
+    this.x += dx * sp * dt; this.z += dz * sp * dt;
+    this.G.world.collide(this, 0.17, true);
+    this.speed = sp;
+    return { mode: 'walk', speed: sp };
+  }
+
   endPlay() {
     const o = this.playPartner;
     this.playPartner = null;
@@ -477,7 +505,12 @@ export class Cat {
     if (this.pregnant && !this.dead) { this.pregT += dt / DAY; if (this.pregT >= 2) this.giveBirth(); }
     if (this.scaredT > 0) this.scaredT -= dt;
 
+    if (this.ctl) {
+      if (STEER.has(this.act) && !(this.act === 'flee' && this.scaredT > 0)) { this.act = 'ctl'; this.path = []; this.releasePerch(); }
+      this.ctl.swipeT = Math.max(0, (this.ctl.swipeT ?? 0) - dt);
+    }
     switch (this.act) {
+      case 'ctl': { const r = this.steer(dt); mode = r.mode; speedAnim = r.speed; break; }
       case 'dead': mode = 'dead'; break;
       case 'sickLie': mode = this.patT > 0 ? 'purrLie' : 'sick'; if (!this.sick) { this.act = 'idle'; this.actT = 1; } break;
       case 'idle': {
@@ -524,7 +557,8 @@ export class Cat {
         if (!p) { this.act = 'idle'; break; }
         if (this.sleeping) mode = this.patT > 0 ? 'purrLie' : (p.kind === 'sit' ? 'loaf' : 'sleep');
         else mode = this.patT > 0 ? 'purrLie' : (p.kind === 'sit' ? 'sit' : 'loaf');
-        if ((this.hungry && G.bowl.food > 0) || this.needPoop) this.leavePerch();
+        if (this.ctl) { if (this.sleeping && this.steering) this.stirAwake(); }
+        else if ((this.hungry && G.bowl.food > 0) || this.needPoop) this.leavePerch();
         else if (!this.sleeping && this.patT <= 0 && (this.actT <= 0 || (G.tv?.nature && this.stage === 'Adult' && Math.random() < dt * 0.08) || (G.canGoOut() && this.age > 1.5 && Math.random() < dt * 0.15))) this.leavePerch();
         break;
       }
@@ -555,11 +589,12 @@ export class Cat {
         mode = this.patT > 0 ? 'purrLie' : 'loaf';
         this.stress = Math.max(0, this.stress - dt * 0.08); this.affection = Math.min(100, this.affection + dt * 0.03);
         this.lapT -= dt;
-        if (!G.seat || G.lapCat !== this || this.hungry || this.needPoop || this.lapT <= 0) this.leaveLap();
+        if (!G.seat || G.lapCat !== this || (this.ctl ? this.steering && this.actT <= 0 : this.hungry || this.needPoop || this.lapT <= 0)) this.leaveLap();
         break;
       }
       case 'asleep': {
         mode = this.patT > 0 ? 'purrLie' : 'sleep';
+        if (this.steering) this.stirAwake();
         if (!this.sleeping) { this.act = 'idle'; this.actT = 1; }
         break;
       }
@@ -646,13 +681,14 @@ export class Cat {
     }
     this.prev.x = this.x; this.prev.z = this.z;
 
+    if (this.ctl?.swipeT > 0 && !this.perch) mode = 'fight';
     this.mode = mode;
     if (this.patT > 0 && Math.random() < dt * 0.4) G.spawnIcon(this, Math.random() < 0.7 ? '❤️' : '💕');
     if (this.mewT <= 0) {
       this.mewT = rnd(10, 30);
       if (!this.sleeping && !this.dead) {
-        const near = Math.hypot(G.player.pos.x - this.x, G.player.pos.z - this.z);
-        if (near < 8) meow(this.pitch(), clamp(0.5 - near / 18, 0.05, 0.4) * (this.hungry ? 1.5 : 1), this.age < 2 ? 0.7 : 1);
+        const E = G.cat ?? G.player.pos, near = Math.hypot(E.x - this.x, E.z - this.z);
+        if (near < 8 && !this.ctl) meow(this.pitch(), clamp(0.5 - near / 18, 0.05, 0.4) * (this.hungry ? 1.5 : 1), this.age < 2 ? 0.7 : 1);
       }
     }
 
@@ -706,8 +742,8 @@ export class Cat {
     this.mewT -= dt;
     if (this.mewT <= 0) {
       this.mewT = rnd(10, 30);
-      const near = Math.hypot(G.player.pos.x - this.x, G.player.pos.z - this.z);
-      if (!this.sleeping && !this.dead && near < 8) meow(this.pitch(), clamp(0.5 - near / 18, 0.05, 0.4) * (this.hungry ? 1.5 : 1), this.age < 2 ? 0.7 : 1);
+      const E = G.cat ?? G.player.pos, near = Math.hypot(E.x - this.x, E.z - this.z);
+      if (!this.sleeping && G.cat !== this && !this.dead && near < 8) meow(this.pitch(), clamp(0.5 - near / 18, 0.05, 0.4) * (this.hungry ? 1.5 : 1), this.age < 2 ? 0.7 : 1);
     }
     this.model.update(dt, { mode: this.mode || 'stand', speed: this.speedAnim || 0, look: this.lookTarget(), pregnant: this.pregnant, purr: this.patT > 0 ? 1 : 0 });
     this.syncTransform();
@@ -777,6 +813,7 @@ export class Cat {
   updatePlay(dt, spd) {
     const o = this.playPartner, W = this.G.world;
     this.playT -= dt;
+    if (this.steering && this.playT < 8) this.playT = 0;   // you've had enough
     if (!o || o.dead || o.act !== 'play' || this.playT <= 0) { this.endPlay(); return 'sit'; }
     if (Math.random() < dt * 0.8) this.G.spawnIcon(this, pick(['💫', '✨', '🎾']), 0.16);
     if (this.lead) {
@@ -814,6 +851,7 @@ export class Cat {
     if (!o || o.dead || !this.fighting) { this.fighting = false; this.act = 'idle'; this.actT = 1; return 'stand'; }
     const G = this.G;
     this.fightT -= dt;
+    if (this.ctl) { this.ctl.breakT = this.steering ? (this.ctl.breakT ?? 0) + dt : 0; if (this.ctl.breakT > 0.6) { this.ctl.breakT = 0; G.endFight(this, false); return 'stand'; } }   // run for it
     if (this.fightT <= 0) { G.endFight(this, false); return 'stand'; }
     const mx = (this.x + o.x) / 2, mz = (this.z + o.z) / 2, d = Math.hypot(o.x - this.x, o.z - this.z);
     // scratches and bites: about 4 health per game hour. Full-moon cats (spook.js) wear them down but never finish them off
@@ -835,7 +873,7 @@ export class Cat {
       this.hissT -= dt;
       if (this.hissT <= 0 && lead) {
         this.hissT = rnd(0.8, 1.8);
-        const dd = Math.hypot(G.player.pos.x - this.x, G.player.pos.z - this.z);
+        const E = G.cat ?? G.player.pos, dd = Math.hypot(E.x - this.x, E.z - this.z);
         if (Math.random() < 0.5) hiss(clamp(0.5 - dd / 16, 0.02, 0.5), 0.5); else meow(this.pitch() * 1.3, clamp(0.7 - dd / 14, 0.02, 0.6), 0.6);
         G.dust(mx, mz);
       }
@@ -861,9 +899,9 @@ export class Cat {
     }
     if (this.icon) this.icon.position.set(0, 0.55 * this.size + 0.42 + Math.sin(performance.now() / 300 + this.id) * 0.02, 0);
     // name tags only for nearby cats on the player's side of the walls
-    const P = this.G.player.pos, W = this.G.world;
+    const P = this.G.cat ?? this.G.player.pos, W = this.G.world;
     const sameSide = W.inHouse(P.x, P.z) === this.inside && (!this.inside || W.roomAt(P.x, P.z) === W.roomAt(this.x, this.z) || Math.hypot(P.x - this.x, P.z - this.z) < 3);
-    this.label.visible = sameSide && Math.hypot(P.x - this.x, P.z - this.z) < 9 && this.act !== 'carried';
+    this.label.visible = sameSide && Math.hypot(P.x - this.x, P.z - this.z) < 9 && this.act !== 'carried' && this.G.cat !== this;
     if (this.icon) this.icon.visible = this.label.visible || this.dead || this.fighting;
   }
 

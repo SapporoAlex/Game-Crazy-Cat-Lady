@@ -111,7 +111,7 @@ export function touchText(s) {
     .replace(/Hold click/g, 'Hold ✋').replace(/hold click/g, 'hold ✋')
     .replace(/Click/g, 'Tap ✋').replace(/\bclick\b/g, 'tap ✋')
     .replace(/\b[Pp]ress E\b/g, 'tap 👆')
-    .replace(/\[E\]/g, '👆').replace(/\[Q\]/g, '🐱').replace(/\[R\]/g, 'hold 👆')
+    .replace(/\[E\]/g, '👆').replace(/\[Space\]/g, '⤴️').replace(/ · \[C\] play as them/, '').replace(/\[Q\]/g, '🐱').replace(/\[R\]/g, 'hold 👆')
     .replace(/Press M to return\./, 'Tap 🗺️ to return.')
     .replace(/ \(6\)/, '');
 }

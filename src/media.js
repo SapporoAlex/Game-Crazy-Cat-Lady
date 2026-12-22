@@ -233,6 +233,7 @@ export class TV {
     this.channels = DEFAULT_CHANNELS.map((ch) => ({ ...ch }));
     this.on = false; this.ch = 0; this.staticT = 0; this.t = 0; this.acc = 1;
     this.video = null;
+    this.rep = -1; this.onReport = null;   // seconds into a breaking news report, which takes over any channel
     this.setPower(false);
     this.loadChannels();
   }
@@ -246,9 +247,15 @@ export class TV {
   }
   get channel() { return this.channels[this.ch]; }
   /** a nature programme is on screen right now (cats come to watch) */
-  get nature() { return this.on && this.staticT <= 0 && !!this.channel?.nature; }
+  get nature() { return this.on && this.rep < 0 && this.staticT <= 0 && !!this.channel?.nature; }
+  /** interrupt whatever is on */
+  report() {
+    if (!this.on || this.rep >= 0) return false;
+    this.rep = 0; this.staticT = 0.4; this.video?.pause(); this.startSound();
+    return true;
+  }
   setPower(on) {
-    this.on = on;
+    this.on = on; this.rep = -1;
     this.s.scr.visible = on; this.s.glow.visible = on; this.s.light.intensity = on ? 0.9 : 0;
     if (on) { this.staticT = 0.5; this.startVideo(); } else { this.stopVideo(); this.stopSound(); }
   }
@@ -271,7 +278,7 @@ export class TV {
   /** muffled presenter + music for this channel (see tvSound in audio.js) */
   startSound() {
     this.stopSound();
-    const ch = this.channel;
+    const ch = this.rep >= 0 ? { music: 'news', voice: 'female' } : this.channel;
     if (ch?.music || ch?.voice) this.sound = tvSound({ music: ch.music, voice: ch.voice });
   }
   /** game paused / quit: silence the TV until the next update */
@@ -292,7 +299,11 @@ export class TV {
     this.t += dt;
     if (!this.on) return;
     this.staticT -= dt;
-    const usingVideo = this.video && this.video.readyState >= 2 && this.staticT <= 0;
+    if (this.rep >= 0) {
+      this.rep += dt;
+      if (this.rep > REPORT_T) { this.rep = -1; this.staticT = 0.4; this.startSound(); this.video?.play().catch(() => {}); this.onReport?.(); }
+    }
+    const usingVideo = this.rep < 0 && this.video && this.video.readyState >= 2 && this.staticT <= 0;
     if (usingVideo && this.s.mat.map !== this.videoTex) { this.s.mat.map = this.videoTex; this.s.mat.needsUpdate = true; }
     if (!usingVideo && this.s.mat.map !== this.tex) { this.s.mat.map = this.tex; this.s.mat.needsUpdate = true; }
     {
@@ -301,21 +312,22 @@ export class TV {
       const v = Math.max(0, Math.min(1, 1.1 - d * 0.085)) * (near ? 1 : 0.35);
       if (this.video) {
         if (this.video.muted && navigator.userActivation?.hasBeenActive) this.video.muted = false;   // autoplay had to start it muted
-        this.video.volume = v * 0.6;
+        this.video.volume = this.rep >= 0 ? 0 : v * 0.6;
       }
       // (if audio wasn't ready when the channel came on, e.g. right after loading a save, start it now)
-      if (!this.sound && (this.channel?.music || this.channel?.voice)) this.startSound();
+      if (!this.sound && (this.rep >= 0 || this.channel?.music || this.channel?.voice)) this.startSound();
       this.sound?.setVolume(v * 0.9);
     }
     // flicker the glow a little with the picture
     this.s.light.intensity = 0.8 + Math.sin(this.t * 5.3) * 0.08 + Math.sin(this.t * 13.1) * 0.05;
     if (usingVideo) return;
     this.acc += dt;
-    if (!near && this.channel?.draw !== 'nature') return;
+    if (!near && this.rep < 0 && this.channel?.draw !== 'nature') return;
     if (this.acc < 1 / 20) return;
     this.acc = 0;
     const g = this.g;
     if (this.staticT > 0) { drawStatic(g); this.tex.needsUpdate = true; return; }
+    if (this.rep >= 0) { drawReport(g, this.rep); this.tex.needsUpdate = true; return; }
     const fn = DRAW[this.channel.draw] || DRAW.title;
     fn(g, this.t, this);
     // channel badge
@@ -326,6 +338,27 @@ export class TV {
   }
   toJSON() { return { on: this.on, ch: this.ch }; }
   load(d) { this.ch = Math.min(d?.ch ?? 0, this.channels.length - 1); this.setPower(!!d?.on); }
+}
+
+// ---- "Breaking news": the same bulletin on every channel
+const REPORT_T = 16, REPORT = ['A kitnapper was spotted today', 'but was warded off by', 'Crazy Cat Lady!'];
+function drawReport(g, t) {
+  g.textAlign = 'center';
+  if (t < 2.4) {   // the splash
+    g.fillStyle = Math.floor(t * 5) % 2 && t < 1.4 ? '#8e1220' : '#c8182b'; g.fillRect(0, 0, 320, 180);
+    g.fillStyle = 'rgba(255,255,255,0.12)'; for (let i = -2; i < 8; i++) { const x = i * 60 + (t * 60) % 60; g.beginPath(); g.moveTo(x, 0); g.lineTo(x + 24, 0); g.lineTo(x - 26, 180); g.lineTo(x - 50, 180); g.fill(); }
+    g.fillStyle = '#fff'; g.font = '900 44px "Arial Black", Impact, sans-serif'; g.fillText('BREAKING', 160, 88, 300); g.fillText('NEWS', 160, 132, 300);
+  } else if (t < 11.5) {
+    g.textAlign = 'left'; DRAW.news(g, t); g.textAlign = 'center';
+    g.fillStyle = '#c8182b'; g.fillRect(0, 98, 320, 18); g.fillStyle = '#fff'; g.font = 'bold 13px sans-serif'; g.fillText('BREAKING NEWS', 160, 112);
+    g.fillStyle = '#fff'; g.fillRect(0, 116, 320, 64); g.fillStyle = '#1a1a22'; g.font = 'bold 18px sans-serif';
+    let n = Math.floor((t - 2.7) * 18);   // typed out as she reads it
+    REPORT.forEach((l, i) => { g.fillStyle = i === 2 ? '#c8182b' : '#1a1a22'; if (n > 0) g.fillText(l.slice(0, n), 160, 135 + i * 19, 306); n -= l.length; });
+  } else {
+    g.fillStyle = '#1d2b53'; g.fillRect(0, 0, 320, 180); g.fillStyle = '#fff'; g.font = 'bold 24px sans-serif';
+    g.fillText('Back to your', 160, 84); g.fillText('scheduled program', 160, 114);
+  }
+  g.textAlign = 'left';
 }
 
 function drawStatic(g) {

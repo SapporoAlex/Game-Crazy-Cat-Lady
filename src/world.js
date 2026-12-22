@@ -300,22 +300,28 @@ export async function loadWorld(scene) {
 
   // ---------------------------------------------------------------- navigation
   // grid A* over the whole walkable area (cells blocked by walls, fences, furniture; closed doors block too)
-  const GX0 = -15.75, GZ0 = -15.25, CS = 0.25, NX = 126, NZ = 140, CR = 0.17;
+  const GX0 = -15.75, GZ0 = -15.25, CS = 0.25, NX = 126, NZ = 140;
+  const makeGrid = (CR, person) => {
   const blocked = new Uint8Array(NX * NZ), doorCells = { front: [], back: [] };
   for (let iz = 0; iz < NZ; iz++) for (let ix = 0; ix < NX; ix++) {
     const x = GX0 + (ix + 0.5) * CS, z = GZ0 + (iz + 0.5) * CS;
     for (const c of cols) {
-      if (c.cat) continue;
+      if (c.cat && !person) continue;
+      if (c.door && person) continue;   // she opens doors as she goes
       const cx = Math.max(c.x0, Math.min(x, c.x1)), cz = Math.max(c.z0, Math.min(z, c.z1));
       if ((x - cx) ** 2 + (z - cz) ** 2 < CR * CR) { if (c.door) doorCells[c.door].push(iz * NX + ix); else blocked[iz * NX + ix] = 1; break; }
     }
   }
+  return { blocked, doorCells, person };
+  };
+  const catGrid = makeGrid(0.17, false), personGrid = makeGrid(0.27, true);
+  let grid = catGrid;
   const cellOf = (x, z) => [Math.floor((x - GX0) / CS), Math.floor((z - GZ0) / CS)];
   const isBlocked = (ix, iz) => {
     if (ix < 0 || iz < 0 || ix >= NX || iz >= NZ) return true;
     const k = iz * NX + ix;
-    if (blocked[k]) return true;
-    for (const n of ['front', 'back']) if (!doors[n].open && doorCells[n].includes(k)) return true;
+    if (grid.blocked[k]) return true;
+    for (const n of ['front', 'back']) if (!doors[n].open && grid.doorCells[n].includes(k)) return true;
     return false;
   };
   function nearestOpen(ix, iz) {
@@ -330,7 +336,12 @@ export async function loadWorld(scene) {
   }
   const gScore = new Float32Array(NX * NZ), came = new Int32Array(NX * NZ), stamp = new Uint32Array(NX * NZ), closed = new Uint32Array(NX * NZ);
   let run = 0;
-  function path(from, to) {
+  /** who: 'cat' or 'lady' */
+  function path(from, to, who = 'cat') {
+    grid = who === 'lady' ? personGrid : catGrid;
+    try { return findPath(from, to); } finally { grid = catGrid; }
+  }
+  function findPath(from, to) {
     const s = nearestOpen(...cellOf(from.x, from.z)), g = nearestOpen(...cellOf(to.x, to.z));
     if (!s || !g) return null;
     if (lineFree(from.x, from.z, to.x, to.z)) return [{ x: to.x, z: to.z }];

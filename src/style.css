@@ -36,7 +36,7 @@ button:hover{background:#f6ecff}button.primary{background:#ff7aa8;border-color:#
 .bar{display:flex;align-items:center;gap:8px;margin:5px 0;font-size:13px;font-weight:700}
 .bar label{width:74px}.bar div{flex:1;height:10px;background:#eee;border-radius:6px;overflow:hidden}.bar b{display:block;height:100%;border-radius:6px}
 #card-status{margin:8px 0;font-size:13px;min-height:18px}
-.card-actions{display:flex;justify-content:flex-end}
+.card-actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px}
 #stats{text-align:left;font-size:17px;line-height:1.8;margin:8px 0 14px}
 
 @media (max-width:620px){.slot{width:56px;height:62px;font-size:22px}.slot span{font-size:9px}#toolbar{gap:5px}#toasts{bottom:90px;max-width:80vw}.chip{font-size:12px;padding:4px 10px}#alerts{top:auto;bottom:160px;right:8px}}

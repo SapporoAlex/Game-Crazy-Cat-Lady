@@ -8,6 +8,8 @@ import * as THREE from 'three';
 import { CatModel } from './catModel.js';
 import { COATS, furMaterial, undeadFade } from './fur.js';
 import { HOUR, nameTex } from './cat.js';
+import { makeLady } from './lady.js';
+import { LADY_LOOKS } from './catplay.js';
 import { spookTune, howl, thunder, creak, buzz, meow, hiss, thud, TUNE_BPM } from './audio.js';
 
 export const MOON_DAYS = 7;
@@ -114,7 +116,12 @@ class Zombie {
     this.dead = false; this.health = 100; this.stress = 0; this.fighting = false; this.partner = null; this.act = '';
     this.state = 'buried'; this.t = 0; this.wait = 0; this.path = []; this.repath = 0; this.target = null; this.targetT = 0; this.speed = 0; this.hitT = 0;
     this.voice = rnd(0.42, 0.6); this.moanT = rnd(2, 9); this.walk = rnd(1.35, 1.75); this.stuckT = 0; this.last = { x: this.x, z: this.z };
-    const m = this.model = new CatModel(COATS[grave.coat] ? grave.coat : 'grey');
+    this.build(grave, lead);
+    this.group.visible = false;
+    S.scene.add(this.group);
+  }
+  build(grave, lead) {
+    const gi = this.gi, m = this.model = new CatModel(COATS[grave.coat] ? grave.coat : 'grey');
     m.setGrow(clamp((grave.months ?? 24) / 15, 0.12, 1));
     for (const f of m.furList) f.mesh.material = furMaterial(m.coatName, f.shell, 0, true);
     this.bits = [];   // whiskers, nose, pads: too small to dissolve, so they just go
@@ -128,10 +135,9 @@ class Zombie {
     this.group = m.group;
     this.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTex(this.name), transparent: true, depthWrite: false, depthTest: false }));
     this.label.scale.set(0.5, 0.125, 1); this.label.renderOrder = 21; this.label.visible = false; this.group.add(this.label);
-    this.group.visible = false;
-    S.scene.add(this.group);
   }
   dispose() { this.S.scene.remove(this.group); this.label.material.map.dispose(); this.label.material.dispose(); }
+  get arm() { return 0.18; }   // how far off it fights
   near(p) { return Math.hypot(p.x - this.x, p.z - this.z); }
 
   // the parts of a cat the fight code in main.js expects
@@ -222,7 +228,7 @@ class Zombie {
         const d = this.near(c);
         if (d > 0.8 || c.fx === undefined) { this.path = [{ x: c.x, z: c.z }]; this.step(dt, 2.1); }
         else {
-          const a = c.fightAng + Math.PI, r = 0.18 + 0.07 * Math.sin(c.fightAng * 3);
+          const a = c.fightAng + Math.PI, r = this.arm + 0.07 * Math.sin(c.fightAng * 3);
           this.x += (c.fx + Math.cos(a) * r - this.x) * Math.min(1, dt * 8); this.z += (c.fz + Math.sin(a) * r - this.z) * Math.min(1, dt * 8);
           G.world.collide(this, 0.17, true);
           this.turnTo(Math.atan2(c.x - this.x, c.z - this.z), dt, 10);
@@ -241,7 +247,7 @@ class Zombie {
       case 'dance': this.x = this.spot.x; this.z = this.spot.z; this.y = 0; break;
     }
     this.moanT -= dt;
-    if (this.moanT <= 0 && this.state !== 'buried') { this.moanT = rnd(7, 18); const d = this.near(G.player.pos); if (d < 11 && this.state !== 'dance') meow(this.voice, clamp(0.45 - d / 26, 0.04, 0.35), 2.2); }
+    if (this.moanT <= 0 && this.state !== 'buried') { this.moanT = rnd(7, 18); const d = this.near(G.cat ?? G.player.pos); if (d < 11 && this.state !== 'dance') meow(this.voice, clamp(0.45 - d / 26, 0.04, 0.35), 2.2); }
     this.draw(dt);
   }
 
@@ -264,11 +270,52 @@ class Zombie {
     // limping
     if (mode === 'walk') g.rotation.z = Math.sin(m.phase) * 0.07; else g.rotation.z = 0;
     for (const b of this.bits) if (b.visible !== k > 0.45) b.visible = k > 0.45;
-    const P = this.G.player.pos, W = this.G.world;
+    const P = this.G.cat ?? this.G.player.pos, W = this.G.world;
     this.label.position.y = 0.55 * m.model.scale.x + (st === 'dance' || st === 'rise' ? 0.42 : 0.2);
     this.label.visible = !this.S.dancing && st !== 'rise' && k > 0.6 && Math.hypot(P.x - this.x, P.z - this.z) < 7 && W.inHouse(P.x, P.z) === W.inHouse(this.x, this.z);
   }
 }
+
+/** an old lady from the memorial garden: same night, same moves, on two legs */
+class ZombieLady extends Zombie {
+  get arm() { return 0.42; }
+  build(grave) {
+    const L = this.L = makeLady(LADY_LOOKS[(grave.look ?? 0) % LADY_LOOKS.length], 7 + (grave.look ?? 0) * 5);
+    this.group = L.g; this.voice = 0.32; this.walk = rnd(1.05, 1.3); this.anim = 0; this.pose = null; this.mats = new Set();
+    L.g.traverse((o) => { if (o.isMesh) this.mats.add(o.material); });
+    for (const m of this.mats) {   // drained and mouldy
+      const l = m.color.r * 0.3 + m.color.g * 0.5 + m.color.b * 0.2;
+      m.color.lerp(new THREE.Color(l * 0.55 + 0.03, l * 0.72 + 0.05, l * 0.5 + 0.03), 0.78); m.transparent = true;
+    }
+    for (const sx of [-0.042, 0.042]) {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), eyeMat); e.position.set(sx, 0.06, -0.108); L.head.add(e);
+      const g = new THREE.Sprite(eyeGlow); g.position.set(sx, 0.06, -0.14); g.scale.setScalar(0.15); L.head.add(g); (this.eyes ??= []).push(e, g);
+    }
+    this.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTex(this.name), transparent: true, depthWrite: false, depthTest: false }));
+    this.label.scale.set(0.64, 0.16, 1); this.label.renderOrder = 21; this.label.position.y = 1.85; this.group.add(this.label);
+  }
+  draw(dt) {
+    const L = this.L, st = this.state, k = undeadFade.value, g = this.group;
+    g.visible = st !== 'buried' && k > 0.01; if (!g.visible) return;
+    this.anim += dt * (this.speed > 0.05 ? 2 + this.speed * 2.6 : 1.6);
+    const s = Math.sin(this.anim), T = { lean: 0.22, side: 0.05 * s, aL: 1.35 + 0.1 * s, aR: 1.25 - 0.1 * s, zL: 0, zR: 0, hx: 0.1, hz: 0.18 * Math.sin(this.anim * 0.6), bob: Math.abs(s) * 0.02 };
+    let x = this.x, y = this.y * 2.4, z = this.z, yaw = this.yaw, snap = 8;   // she's deeper down than a cat
+    if (st === 'rise') { T.aL = 2.7 + 0.3 * Math.sin(this.anim * 3); T.aR = 2.7 + 0.3 * Math.sin(this.anim * 3 + 2); T.lean = 0; }
+    else if (st === 'dance') {
+      const d = danceStep(this.S.beat()), p = d.pose; snap = 17;
+      x -= d.side * 1.6; z -= d.fwd; y += d.up; this.turnTo(Math.PI + d.turn, dt, 16); yaw = this.yaw;
+      Object.assign(T, { lean: 0.05, side: p.bodyRoll * 0.7, aL: 0.5 - p.fuL * 1.5, aR: 0.5 - p.fuR * 1.5, zL: p.armL * 0.7, zR: p.armR * 0.7, hx: 0, hz: p.headZ, bob: (0.135 - p.bodyY) * -2 });
+    } else if (st === 'fight' || st === 'swipe') { const q = Math.sin(performance.now() / 95); T.lean = 0.75; T.aL = 1.5 + q * 0.7; T.aR = 1.5 - q * 0.7; }
+    this.pose ??= { ...T }; const f = 1 - Math.exp(-dt * snap), c = this.pose; for (const n in T) c[n] += (T[n] - c[n]) * f;
+    L.up.rotation.set(-c.lean, 0, c.side); L.arms[0].rotation.set(c.aL, 0, c.zL); L.arms[1].rotation.set(c.aR, 0, c.zR); L.head.rotation.set(-c.hx, 0, c.hz); L.fig.position.y = c.bob; L.fig.rotation.z = c.side * 0.4;
+    g.position.set(x, y, z); g.rotation.y = yaw + Math.PI;
+    for (const m of this.mats) m.opacity = k;
+    for (const e of this.eyes) e.visible = k > 0.45;
+    const P = this.G.cat ?? this.G.player.pos, W = this.G.world;
+    this.label.visible = !this.S.dancing && st !== 'rise' && k > 0.6 && Math.hypot(P.x - this.x, P.z - this.z) < 7 && W.inHouse(P.x, P.z) === W.inHouse(this.x, this.z);
+  }
+}
+const riser = (S, g, i, lead) => new (g.lady ? ZombieLady : Zombie)(S, g, i, lead);
 
 // ------------------------------------------------------------------ mist on the ground
 function makeMist(scene) {
@@ -322,8 +369,8 @@ export class Spook {
   /** is this the night? (full moon, and a rose was left that day) */
   haunted() { const n = nightOf(this.G.day, this.hr); return isFullMoon(n) && this.G.graves.list.some((g) => g.flower === n) ? n : 0; }
   get dancing() { return this.night > 0 && this.danceNight === this.night; }
-  players() { return [this.G.player, ...(this.G.others ?? [])]; }
-  onBench() { return this.G.seat?.name === 'garden bench' || (this.G.others ?? []).some((P) => P.eye.y < 1.35 && Math.abs(P.pos.x - BENCH.x) < 0.9 && Math.abs(P.pos.z - BENCH.z) < 0.5); }
+  players() { return [this.G.player, ...(this.G.others ?? [])].filter((P) => !P.dead); }
+  onBench() { return (!this.G.cat && this.G.seat?.name) === 'garden bench' || (this.G.others ?? []).some((P) => P.eye.y < 1.35 && Math.abs(P.pos.x - BENCH.x) < 0.9 && Math.abs(P.pos.z - BENCH.z) < 0.5); }
   /** the music's beat; the clock's if there's no sound */
   beat() {
     const b = this.tune?.beat() ?? 0;
@@ -343,7 +390,7 @@ export class Spook {
     hiss(0.3, 0.3); thud(150, 0.18);
     if (P.remote) this.api.hitGuest(z.name); else this.struck(z.name);
   }
-  struck(name) { this.shake = 0.35; this.once('ankle', () => this.api.toast(`🧟 ${name} is clawing at your ankles! It can't hurt you — the spray bottle (4) keeps them off for a bit`, 'bad')); }
+  struck(name) { if (this.G.cat) return; this.shake = 0.35; this.once('ankle', () => this.api.toast(`🧟 ${name} is clawing at your ankles! It can't hurt you — the spray bottle (4) keeps them off for a bit`, 'bad')); }
 
   update(dt) {
     const G = this.G, W = G.world, guest = this.api.isGuest(), h = this.hr, nh = h < 12 ? h + 24 : h;
@@ -382,9 +429,10 @@ export class Spook {
 
     if (nh >= RISE) this.once('rise', () => {
       const list = G.graves.list.map((g, i) => [g, i]), first = G.graves.first;
-      const chosen = [list.find(([g]) => g === first), ...list.filter(([g]) => g !== first).slice(-(MAX_ZOMBIES - 1))].filter(Boolean), spots = danceSpots(chosen.length);
-      this.zombies = chosen.map(([g, i], k) => { const z = new Zombie(this, g, i, g === first); z.spot = spots[k]; z.wait = k * Math.min(0.7, 7 / chosen.length); return z; });
-      this.api.toast(this.zombies.length === 1 ? `🧟 The ground is moving… ${first.name} is climbing out of the grave!` : `🧟 The ground is moving… all ${this.zombies.length} of them are climbing out of their graves!`, 'bad');
+      const chosen = [list.find(([g]) => g === first), ...list.filter(([g]) => g !== first).slice(-(MAX_ZOMBIES - 1))].filter(Boolean).sort((a, b) => !!a[0].lady - !!b[0].lady),   // the tall ones dance at the back
+        spots = danceSpots(chosen.length);
+      this.zombies = chosen.map(([g, i], k) => { const z = riser(this, g, i, g === first); z.spot = spots[k]; z.wait = k * Math.min(0.7, 7 / chosen.length); return z; });
+      this.api.toast(this.zombies.length === 1 ? `🧟 The ground is moving… ${this.zombies[0].name} is climbing out of the grave!` : `🧟 The ground is moving… all ${this.zombies.length} of them are climbing out of their graves!`, 'bad');
       howl(0.2); this.riseAt = G.time;
     });
     if (nh >= RISE + 0.35 && !this.fading) this.once('door', () => { if (!W.doorOpen('back')) this.burstDoors(); });
@@ -422,7 +470,7 @@ export class Spook {
     const G = this.G, first = G.graves.first, spots = danceSpots(this.rows?.length ?? 0);
     (this.rows ?? []).forEach(([gi, x, y, z, yaw, state, speed], k) => {
       let o = this.zombies.find((q) => q.gi === gi);
-      if (!o) { const g = G.graves.list[gi]; if (!g) return; o = new Zombie(this, g, gi, g === first); o.x = x; o.y = y; o.z = z; this.zombies.push(o); }
+      if (!o) { const g = G.graves.list[gi]; if (!g) return; o = riser(this, g, gi, g === first); o.x = x; o.y = y; o.z = z; this.zombies.push(o); }
       o.spot = spots[k]; o.state = state; o.speed = speed;
       const m = Math.min(1, dt * 12); o.x += (x - o.x) * m; o.y += (y - o.y) * m; o.z += (z - o.z) * m;
       if (state !== 'dance') o.turnTo(yaw, dt, 12);

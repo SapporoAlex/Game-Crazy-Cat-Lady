@@ -57,7 +57,7 @@ export class Builder {
   solid(x, z, w, d, o = {}) {
     const rot = o.rot ?? 0, c = Math.abs(Math.cos(rot)), s = Math.abs(Math.sin(rot));
     const ew = w * c + d * s, ed = w * s + d * c;
-    const col = { n: o.name ?? '', x0: x - ew / 2, x1: x + ew / 2, z0: z - ed / 2, z1: z + ed / 2, cat: !!o.cat, top: o.top ?? 1 };
+    const col = { n: o.name ?? '', x0: x - ew / 2, x1: x + ew / 2, z0: z - ed / 2, z1: z + ed / 2, cat: !!o.cat, top: o.top ?? 1, tall: o.top === undefined };
     if (o.door) col.door = o.door;
     this.colliders.push(col);
     return col;

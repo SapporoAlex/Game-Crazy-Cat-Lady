@@ -240,7 +240,7 @@ export class Graves {
     else { delete g.flower; if (g.rose) { g.mesh.remove(g.rose); delete g.rose; } }
   }
   /** the first cat you lost */
-  get first() { return this.list.reduce((a, g) => (!a || g.day < a.day ? g : a), null); }
+  get first() { return this.list.filter((g) => !g.lady).reduce((a, g) => (!a || g.day < a.day ? g : a), null); }
   clear() { for (const g of this.list) this.scene.remove(g.mesh); this.list = []; }
   toJSON() { return this.list.map(({ mesh, rose, x, z, ...r }) => r); }
   load(arr) { this.clear(); for (const r of arr ?? []) this.add(r); }
