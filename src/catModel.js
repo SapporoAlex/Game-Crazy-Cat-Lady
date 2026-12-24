@@ -19,10 +19,26 @@ const whiskerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 
 const mouthMat = new THREE.MeshStandardMaterial({ color: 0x3a1a20, roughness: 0.7 });
 const irisCache = {};
 function irisMat(hex) {
-  return (irisCache[hex] ??= new THREE.MeshPhysicalMaterial({
-    color: hex, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.05,
-    emissive: hex, emissiveIntensity: 0.22,
-  }));
+  if (irisCache[hex]) return irisCache[hex];
+  const m = new THREE.MeshPhysicalMaterial({ color: hex, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0.03, emissive: hex, emissiveIntensity: 0.14, envMapIntensity: 1.6 });
+  // a real iris: golden round the pupil, fine spokes, and a dark ring at the edge
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vEye;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvEye = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vEye;\nfloat irisShade = 1.0;')
+      .replace('#include <color_fragment>', `#include <color_fragment>
+        {
+          float r = length(vEye.xy) / 0.0195, a = atan(vEye.y, vEye.x);
+          float spokes = 0.86 + 0.14 * sin(a * 37.0 + sin(a * 11.0) * 2.0);
+          diffuseColor.rgb = mix(diffuseColor.rgb * vec3(1.9, 1.55, 0.7) + vec3(0.06, 0.04, 0.0), diffuseColor.rgb, smoothstep(0.15, 0.6, r)) * spokes;
+          irisShade = 1.0 - 0.88 * smoothstep(0.66, 0.9, r);
+          diffuseColor.rgb *= irisShade;
+        }`)
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance *= irisShade;');
+  };
+  return (irisCache[hex] = m);
 }
 
 const cloudyCache = {};

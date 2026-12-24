@@ -11,8 +11,8 @@ export const COATS = {
   yellow: { base: [0.94, 0.8, 0.46], stripe: [0.82, 0.62, 0.3], belly: [1, 0.93, 0.74], stripeAmt: 0.55, eyes: 0x4cc46a, label: 'Golden' },
 };
 
-export const SHELLS = 10;
-const FUR_LEN = 0.0062;
+export const SHELLS = 16;
+const FUR_LEN = 0.0085;
 
 const cache = new Map();
 /** full-moon cats dissolve together at sunrise: 1 = solid, 0 = gone */
@@ -28,7 +28,8 @@ function applyFurShader(mat, uniforms) {
         varying vec3 vFPos; varying vec3 vFNorm;`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
         vFPos = position; vFNorm = normal;
-        transformed += normal * uShell * uLen;`);
+        // hairs stand out from the skin, then lie back and down the way a cat's coat does
+        transformed += (normal * uShell + vec3(0.0, -0.45, -0.8) * uShell * uShell) * uLen;`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
         uniform float uShell; uniform vec3 uBase; uniform vec3 uStripe; uniform vec3 uBelly;
@@ -45,13 +46,15 @@ function applyFurShader(mat, uniforms) {
           vec3 p = vFPos;
           if (uFade < 1.0 && h31(floor(vFPos * 260.0) + 3.7) > uFade) discard;
           float rot = uRot > 0.0 ? smoothstep(0.52, 0.66, vn(p * 24.0 + 5.0)) * uRot : 0.0;
-          vec3 cell = floor(p * uDens);
+          // strands are stretched along the lie of the coat
+          vec3 q = vec3(p.x, p.y - p.z * 0.25, p.z * 0.62) * uDens;
+          vec3 cell = floor(q);
           float hh = h31(cell);
           if (uShell > 0.001) {
             float lenv = 0.45 + 0.55 * hh;
             if (uShell > lenv || rot > 0.5) discard;
-            vec3 fr = fract(p * uDens) - 0.5;
-            if (length(fr) * 2.0 > 1.25 - uShell * 0.55) discard;
+            vec3 fr = fract(q) - 0.5;
+            if (length(fr) * 2.0 > 1.38 - uShell * 0.72) discard;
           }
           float n = vn(p * 55.0);
           float c = p.z + p.y * 0.7;
@@ -71,10 +74,14 @@ function applyFurShader(mat, uniforms) {
             col = mix(col, vec3(lum * 0.72 + 0.1, lum * 0.85 + 0.14, lum * 0.7 + 0.1), 0.72);
             col = mix(col, vec3(0.33, 0.38, 0.24) * (0.75 + 0.5 * n), rot);
           }
-          col *= mix(0.88 + 0.24 * hh, 1.0, uFlat);
-          col *= mix(0.62, 1.12, uShell);
+          col *= mix(0.92 + 0.16 * hh, 1.0, uFlat);
+          col *= 0.9 + 0.2 * vn(p * 130.0);                        // clumps of fur
+          col *= mix(0.76, 1.12, smoothstep(0.0, 1.0, uShell));    // darker down at the skin
           diffuseColor.rgb = pow(col, vec3(2.2));
-        }`);
+        }`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        // light catching the fuzz around the outline
+        totalEmissiveRadiance += diffuseColor.rgb * pow(1.0 - clamp(dot(normal, normalize(vViewPosition)), 0.0, 1.0), 2.5) * 0.22 * uShell;`);
   };
   mat.customProgramCacheKey = () => 'fur-shell';
 }
@@ -92,7 +99,7 @@ export function furMaterial(coatName, shell, gray = 0, undead = false) {
     uStripe: { value: new THREE.Vector3(...c.stripe) },
     uBelly: { value: new THREE.Vector3(...c.belly) },
     uStripeAmt: { value: c.stripeAmt },
-    uDens: { value: 520 },
+    uDens: { value: 640 },
     uFlat: { value: flat ? 1 : 0 },
     uGray: { value: gray },
     uRot: { value: undead ? 1 : 0 },
@@ -100,6 +107,7 @@ export function furMaterial(coatName, shell, gray = 0, undead = false) {
   };
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, metalness: 0 });
   applyFurShader(m, uniforms);
+  if (shell > 0) m.userData.noCast = m.userData.noAO = true;
   cache.set(key, m);
   return m;
 }

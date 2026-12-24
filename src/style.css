@@ -140,3 +140,27 @@ body.touch #crosshair.on{transform:scale(1.8)}
 .invite button{margin:0}
 
 .coop-diag{font-size:12px;opacity:.7;margin:2px 0 8px}
+
+/* the jigsaw */
+.panel.jig{padding:12px;width:min(924px,96vw)}
+.jig-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:8px;font-size:18px}.jig-head span{flex:1;font-size:14px}.jig-head button{margin:0;padding:6px 12px;font-size:14px}
+.jig canvas{display:block;width:100%;max-height:calc(100vh - 100px);object-fit:contain;border-radius:10px;touch-action:none;cursor:grab}
+/* the computer in the bedroom: a mid-90s desktop */
+.w95{position:fixed;inset:0;z-index:12;background:#008080;font:12px "MS Sans Serif",Tahoma,Geneva,sans-serif;color:#000;image-rendering:pixelated;touch-action:none}
+.w95 button{font:inherit;margin:0;padding:0;border-radius:0;color:#000;background:#c0c0c0;border:0;box-shadow:inset -1px -1px #000,inset 1px 1px #fff,inset -2px -2px #808080,inset 2px 2px #dfdfdf;cursor:default}
+.w95 button:active{box-shadow:inset 1px 1px #000,inset -1px -1px #fff}
+.w95-win{position:absolute;left:50%;top:calc(50% - 15px);width:600px;background:#c0c0c0;padding:3px;box-shadow:inset -1px -1px #000,inset 1px 1px #dfdfdf,inset -2px -2px #808080,inset 2px 2px #fff}
+.w95-title{display:flex;justify-content:space-between;align-items:center;background:linear-gradient(90deg,#000080,#1084d0);color:#fff;font-weight:700;padding:2px 2px 2px 5px;height:20px}
+.w95-title div{display:flex;gap:2px}.w95 .w95-title button{width:16px;height:14px;font-size:9px;line-height:12px}
+.w95-menu{display:flex;padding:1px 0}.w95 .w95-menu button{box-shadow:none;background:transparent;padding:3px 8px}.w95 .w95-menu button:hover{background:#000080;color:#fff}
+.w95-board{position:relative;height:420px;background:#008000;overflow:hidden;box-shadow:inset 1px 1px #000}
+.w95-card,.w95-slot{position:absolute;width:71px;height:96px;touch-action:none}.w95-card svg{display:block;pointer-events:none}
+.w95-slot{border:1px solid rgba(0,0,0,.55);border-radius:4px;color:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;font-size:30px}
+.w95-fx{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:200;display:none}.w95-fx.on{display:block}
+.w95-status{display:flex;justify-content:flex-end;gap:14px;padding:2px 6px;box-shadow:inset 1px 1px #808080,inset -1px -1px #fff;margin-top:2px}
+.w95-taskbar{position:absolute;left:0;right:0;bottom:0;height:30px;background:#c0c0c0;display:flex;align-items:center;gap:4px;padding:2px 3px;box-shadow:inset 0 1px #fff}
+.w95 .w95-start,.w95 .w95-task{height:22px;padding:0 8px}.w95 .w95-task{width:150px;text-align:left;box-shadow:inset 1px 1px #000,inset -1px -1px #fff;font-weight:700}
+.w95-note{flex:1;text-align:right;overflow:hidden;white-space:nowrap;font-weight:700}
+.w95-clock{padding:3px 10px;box-shadow:inset 1px 1px #808080,inset -1px -1px #fff}
+.jig-head button.shoo{background:#ffe0e0;border-color:#e5576b;animation:wobble .5s infinite alternate}@keyframes wobble{from{transform:rotate(-2deg)}to{transform:rotate(2deg)}}
+@media(max-width:600px){.jig-head{gap:6px;font-size:16px}.jig-head span{flex:1 0 55%}.jig-head button{flex:1}}

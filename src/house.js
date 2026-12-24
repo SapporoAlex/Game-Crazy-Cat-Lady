@@ -35,6 +35,7 @@ function wall(B, axis, fixed, a0, a1, openings, outward) {
       bx(lo, 0.05, T + 0.04, bot, top - bot, 'Frame', 0.003);
       bx(hi, 0.05, T + 0.04, bot, top - bot, 'Frame', 0.003);
       if (outward) {
+        if (!(fixed === ZMIN && c > 0)) curtains(B, axis, fixed, c, w, bot, top, outward);   // not over the kitchen units
         const [nx, nz] = outward;
         B.windows.push({ x: axis === 'x' ? c : fixed, z: axis === 'x' ? fixed : c, nx, nz, sill: bot, w });
       }
@@ -59,6 +60,17 @@ function wall(B, axis, fixed, a0, a1, openings, outward) {
   sol(cur, a1);
 }
 
+// a rail with a gathered curtain each side, hung on the inside of an outside wall
+function curtains(B, axis, fixed, c, w, bot, top, [nx, nz]) {
+  const inward = -(axis === 'x' ? nz : nx), off = fixed + inward * (T / 2 + 0.07);
+  const put = (a, y0, h, wd, depth, d, mat, bevel) => (axis === 'x' ? B.box(a, off + d, wd, depth, y0, h, mat, { bevel }) : B.box(off + d, a, depth, wd, y0, h, mat, { bevel }));
+  const y1 = top + 0.12, y0 = Math.max(bot - 0.14, 0.84);   // sill length, clear of the furniture below
+  put(c, y1, 0.025, w + 0.62, 0.025, 0, 'WoodDark', 0.008);
+  for (const s of [-1, 1]) for (let i = 0; i < 4; i++) {
+    put(c + s * (w / 2 + 0.02 + i * 0.065), y0, y1 - y0, 0.08, 0.055, (i % 2) * 0.028 * inward, 'Curtain', 0.026);
+  }
+}
+
 function chair(B, x, z, face, mat) {
   // face: direction the sitter looks, as yaw (atan2(dx,dz))
   const fx = Math.sin(face), fz = Math.cos(face);
@@ -68,6 +80,10 @@ function chair(B, x, z, face, mat) {
   B.solid(x, z, 0.44, 0.44, { cat: true, top: 0.5, name: 'chair' });
   seat(B, x, z, 0.47, face, 'chair');
 }
+
+// a flat rug or a painting, with the texture stretched over it once
+function rug(B, geo, mat, x, y, z) { geo.rotateX(-Math.PI / 2); B.put(geo, mat, x, y, z); }
+function picture(B, mat, x, y, z, w, h, ry) { B.put(new THREE.PlaneGeometry(w, h), mat, x, y, z, ry); }
 
 // somewhere the player can sit: y = seat height, face = yaw the sitter looks along
 function seat(B, x, z, y, face, name) { (B.extra.seats ??= []).push({ x, z, y, face, name }); }
@@ -131,8 +147,7 @@ export function buildHouse(B) {
   B.perch('nightstand', -6.7, 0.52, bz + 1.2, 'sit', 1.6, 0.18);
   // art above the bed
   B.box(-6.92, bz, 0.03, 0.9, 1.45, 0.6, 'Frame', { bevel: 0.01 });
-  B.box(-6.9, bz, 0.02, 0.78, 1.51, 0.48, 'Blue', { bevel: 0.005 });
-  B.ell(-6.88, 1.72, bz + 0.15, 0.01, 0.09, 0.09, 'Yellow');
+  picture(B, 'Art0', -6.889, 1.75, bz, 0.78, 0.48, Math.PI / 2);
   frame(B, 'bed', -6.885, 1.75, bz, 0.78, 0.48, Math.PI / 2);
   // desk under the north window, looking out over the garden
   const dx0 = -3.6, dz0 = -5.6;
@@ -173,7 +188,7 @@ export function buildHouse(B) {
   B.perch('bookshelf', -5.4, 1.9, -0.75, 'sleep', Math.PI, 0.25);
   // rug, cat bed, litter tray
   B.cyl(-4.0, -3.3, 1.35, 0, 0.015, 'Rose', { seg: 48 });
-  B.cyl(-4.0, -3.3, 0.95, 0.015, 0.006, 'Pink', { seg: 48 });
+  rug(B, new THREE.CircleGeometry(1.34, 64), 'RugBed', -4.0, 0.017, -3.3);
   B.cyl(-1.6, -2.5, 0.38, 0, 0.16, 'Rope', { seg: 32 });
   B.cyl(-1.6, -2.5, 0.3, 0.05, 0.13, 'Rose', { seg: 32 });
   B.perch('catbed', -1.6, 0.12, -2.5, 'sleep', 2.0, 0.15);
@@ -193,6 +208,15 @@ export function buildHouse(B) {
     B.box(xx + 0.16, -5.31, 0.02, 0.02, 0.7, 0.1, 'Metal', { bevel: 0 });
   }
   B.box(3.9, -5.65, 0.7, 0.42, 0.885, 0.06, 'Metal', { bevel: 0.01 });
+  for (let i = 0; i < 25; i++) for (let j = 0; j < 2; j++) {
+    const x = 1.93 + i * 0.15 + (j % 2) * 0.07;
+    if (x < 3.1 || x > 4.7) B.box(x, -5.91, 0.142, 0.012, 0.95 + j * 0.076, 0.07, 'Tile', { bevel: 0.004 });
+  }
+  for (const px of [2.9, 3.9]) {
+    B.cyl(px, -3.2, 0.006, 2.02, H - 2.02, 'Black', { seg: 6 });
+    B.cyl(px, -3.2, 0.16, 1.86, 0.17, 'Black', { r2: 0.05 });
+    B.ell(px, 1.87, -3.2, 0.06, 0.05, 0.06, 'Light');
+  }
   B.cyl(3.9, -5.9, 0.018, 0.94, 0.3, 'Metal');
   B.box(3.9, -5.8, 0.025, 0.2, 1.22, 0.025, 'Metal', { bevel: 0 });
   B.box(2.45, -5.82, 1.2, 0.34, 1.55, 0.8, 'Cabinet', { bevel: 0.015 });
@@ -250,7 +274,7 @@ export function buildHouse(B) {
   // ================================================================ LIVING ROOM (x -7..7, z -0.5..6)
   // lounge: TV on the west wall, sofa facing it
   B.box(-4.2, 2.6, 3.4, 3.6, 0, 0.015, 'Blue', { bevel: 0.005 });
-  B.box(-4.2, 2.6, 3.1, 3.3, 0.015, 0.006, 'BlueDark', { bevel: 0.002 });
+  rug(B, new THREE.PlaneGeometry(3.32, 3.52), 'RugLiving', -4.2, 0.017, 2.6);
   B.furn('TVUnit', -6.75, 2.6, 0.4, 1.9, 0, 0.5, 'WoodDark', { bevel: 0.015 });
   B.box(-6.78, 2.6, 0.12, 0.3, 0.5, 0.12, 'Black', { bevel: 0.01 });
   B.box(-6.8, 2.6, 0.05, 1.3, 0.62, 0.74, 'Screen', { bevel: 0.01 });
@@ -327,6 +351,8 @@ export function buildHouse(B) {
   B.furn('Sideboard', 4.6, 5.72, 2.2, 0.45, 0, 0.8, 'WoodDark', { bevel: 0.02 });
   for (let i = 0; i < 4; i++) B.box(3.78 + i * 0.55, 5.48, 0.5, 0.02, 0.08, 0.64, 'Wood', { bevel: 0.008 });
   B.box(4.0, 5.75, 0.3, 0.2, 0.8, 0.12, 'Book2', { bevel: 0.01 });
+  B.ell(4.45, 0.92, 5.74, 0.09, 0.12, 0.09, 'Teal'); B.cyl(4.45, 5.74, 0.035, 1.02, 0.09, 'Teal', { r2: 0.05 });
+  B.ell(4.68, 0.87, 5.74, 0.07, 0.07, 0.07, 'Pot'); B.cyl(4.68, 5.74, 0.03, 0.92, 0.05, 'Pot', { r2: 0.04 });
   B.perch('sideboard', 5.1, 0.8, 5.72, 'sit', Math.PI, 0.25);
   plant(B, 6.4, 5.45, 0.28, 0.5, 9);
   B.solid(6.4, 5.45, 0.6, 0.6, { name: 'plant' });
@@ -344,15 +370,22 @@ export function buildHouse(B) {
   B.box(-0.7, 5.6, 0.3, 0.05, 0.37, 0.06, 'Metal', { bevel: 0.01 });
   B.solid(-0.7, 5.6, 0.85, 0.6, { name: 'carrier' });
   B.extra.carrier = { x: -0.7, y: 0.2, z: 5.0 };
+  // jigsaw table with a chair
+  const jx = -1.3, jz = 3.1;
+  B.box(jx, jz, 1.04, 0.74, 0.56, 0.05, 'WoodLight', { bevel: 0.015 });
+  for (const [ox, oz] of [[-0.45, -0.3], [0.45, -0.3], [-0.45, 0.3], [0.45, 0.3]]) B.box(jx + ox, jz + oz, 0.05, 0.05, 0, 0.56, 'Wood', { bevel: 0.005 });
+  B.solid(jx, jz, 1.04, 0.74, { cat: true, top: 0.62, name: 'puzzle' });
+  B.perch('puzzle', jx + 0.15, 0.62, jz, 'sit', 0, 0.3);
+  chair(B, jx, jz + 0.72, Math.PI, 'Teal');
   // wall art
   B.box(-4.5, -0.42, 0.9, 0.03, 1.45, 0.6, 'Frame', { bevel: 0.01 });
-  B.box(-4.5, -0.4, 0.78, 0.02, 1.51, 0.48, 'Orange', { bevel: 0.005 });
+  picture(B, 'Art1', -4.5, 1.75, -0.389, 0.78, 0.48, 0);
   frame(B, 'lounge', -4.5, 1.75, -0.385, 0.78, 0.48, 0);
   B.box(-1.6, 5.92, 0.7, 0.03, 1.4, 0.5, 'Frame', { bevel: 0.01 });
-  B.box(-1.6, 5.9, 0.6, 0.02, 1.45, 0.4, 'Teal', { bevel: 0.004 });
+  picture(B, 'Art2', -1.6, 1.65, 5.889, 0.6, 0.4, Math.PI);
   frame(B, 'hall', -1.6, 1.65, 5.885, 0.6, 0.4, Math.PI);
   B.box(1.9, -0.42, 0.6, 0.03, 1.5, 0.45, 'Frame', { bevel: 0.01 });
-  B.box(1.9, -0.4, 0.5, 0.02, 1.55, 0.35, 'Purple', { bevel: 0.004 });
+  picture(B, 'Art3', 1.9, 1.725, -0.389, 0.5, 0.35, 0);
   frame(B, 'dining', 1.9, 1.725, -0.385, 0.5, 0.35, 0);
   for (const [lx, lz, i] of [[-4.3, 2.6, 1.6], [3.6, 2.4, 1.4], [0.9, 4.4, 1.2]]) {
     B.light(lx, 2.4, lz, 0xfff3e0, i, 9);

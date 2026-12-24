@@ -287,9 +287,9 @@ class ZombieLady extends Zombie {
       const l = m.color.r * 0.3 + m.color.g * 0.5 + m.color.b * 0.2;
       m.color.lerp(new THREE.Color(l * 0.55 + 0.03, l * 0.72 + 0.05, l * 0.5 + 0.03), 0.78); m.transparent = true;
     }
-    for (const sx of [-0.042, 0.042]) {
-      const e = new THREE.Mesh(new THREE.SphereGeometry(0.02, 10, 8), eyeMat); e.position.set(sx, 0.06, -0.108); L.head.add(e);
-      const g = new THREE.Sprite(eyeGlow); g.position.set(sx, 0.06, -0.14); g.scale.setScalar(0.15); L.head.add(g); (this.eyes ??= []).push(e, g);
+    for (const at of L.eyes) {
+      const e = new THREE.Mesh(new THREE.SphereGeometry(0.0125, 10, 8), eyeMat); e.position.copy(at); L.head.add(e);
+      const g = new THREE.Sprite(eyeGlow); g.position.set(at.x, at.y, at.z - 0.03); g.scale.setScalar(0.15); L.head.add(g); (this.eyes ??= []).push(e, g);
     }
     this.label = new THREE.Sprite(new THREE.SpriteMaterial({ map: nameTex(this.name), transparent: true, depthWrite: false, depthTest: false }));
     this.label.scale.set(0.64, 0.16, 1); this.label.renderOrder = 21; this.label.position.y = 1.85; this.group.add(this.label);

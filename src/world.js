@@ -2,73 +2,12 @@ import * as THREE from 'three';
 import { Builder } from './build.js';
 import { buildHouse, DOORS, H, XMIN, XMAX, ZMIN, ZMAX } from './house.js';
 import { buildYard, LOT, ROAD, BIRDBATH } from './yard.js';
-
-// ------------------------------------------------------------------ textures
-function canvasTex(w, h, draw, repeat = true) {
-  const c = document.createElement('canvas'); c.width = w; c.height = h;
-  draw(c.getContext('2d'), w, h);
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 8;
-  if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  return t;
-}
-function woodTexture() {
-  return canvasTex(512, 512, (g, w, h) => {
-    const planks = 6, ph = h / planks;
-    for (let i = 0; i < planks; i++) {
-      const base = 170 + Math.random() * 25;
-      g.fillStyle = `rgb(${base},${base * 0.72 | 0},${base * 0.46 | 0})`; g.fillRect(0, i * ph, w, ph);
-      for (let k = 0; k < 40; k++) {
-        g.strokeStyle = `rgba(90,55,25,${Math.random() * 0.12})`; g.beginPath();
-        const y = i * ph + Math.random() * ph;
-        g.moveTo(0, y); g.bezierCurveTo(w * 0.3, y + 4, w * 0.6, y - 4, w, y + Math.random() * 3); g.stroke();
-      }
-      g.fillStyle = 'rgba(60,35,15,0.55)'; g.fillRect(Math.random() * w, i * ph, 2, ph);
-      g.fillStyle = 'rgba(50,30,12,0.6)'; g.fillRect(0, i * ph, w, 2);
-    }
-  });
-}
-function tileTexture() {
-  return canvasTex(256, 256, (g, w, h) => {
-    for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) { g.fillStyle = (x + y) % 2 ? '#ffffff' : '#c9a6d6'; g.fillRect(x * w / 2, y * h / 2, w / 2, h / 2); }
-    g.strokeStyle = 'rgba(0,0,0,0.12)'; g.lineWidth = 2; g.strokeRect(0, 0, w, h);
-  });
-}
-function noiseTex(base, spots, n = 1800, size = 3) {
-  return canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = base; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < n; i++) { g.fillStyle = spots[i % spots.length]; g.fillRect(Math.random() * w, Math.random() * h, size * Math.random() + 1, size * Math.random() + 1); }
-  });
-}
-function grassTexture() {
-  return canvasTex(256, 256, (g, w, h) => {
-    g.fillStyle = '#6fae56'; g.fillRect(0, 0, w, h);
-    for (let i = 0; i < 1800; i++) {
-      g.fillStyle = `rgba(${50 + Math.random() * 40},${120 + Math.random() * 60},${40 + Math.random() * 30},0.5)`;
-      g.fillRect(Math.random() * w, Math.random() * h, 2, 4);
-    }
-  });
-}
-function roofTexture() {
-  return canvasTex(256, 256, (g, w, h) => {
-    const rows = 8, rh = h / rows;
-    for (let r = 0; r < rows; r++) for (let k = -1; k < 6; k++) {
-      const v = 95 + Math.random() * 30;
-      g.fillStyle = `rgb(${v + 50},${v * 0.55 | 0},${v * 0.45 | 0})`;
-      g.fillRect(k * 48 + (r % 2) * 24, r * rh, 46, rh - 2);
-    }
-  });
-}
-function brickTexture() {
-  return canvasTex(128, 128, (g, w, h) => {
-    g.fillStyle = '#d8cfc4'; g.fillRect(0, 0, w, h);
-    for (let r = 0; r < 8; r++) for (let k = -1; k < 4; k++) { g.fillStyle = `hsl(10,${45 + Math.random() * 15}%,${36 + Math.random() * 10}%)`; g.fillRect(k * 40 + (r % 2) * 20, r * 16 + 1, 38, 14); }
-  });
-}
+import * as TX from './textures.js';
+import { makeSky, makeFoliage, makeGrass } from './gfx.js';
 
 // wall paint: per-room colours inside, cream siding with a stone base outside
-function wallMaterial() {
-  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95 });
+function wallMaterial(normalMap) {
+  const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.92, normalMap, normalScale: new THREE.Vector2(0.6, 0.6) });
   m.onBeforeCompile = (sh) => {
     sh.vertexShader = sh.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
@@ -79,13 +18,13 @@ function wallMaterial() {
         vec3 c;
         bool ext = vWP.x < -7.02 || vWP.x > 7.02 || vWP.z < -6.02 || vWP.z > 6.02 || vWP.y > 2.76;
         if (ext) {
-          c = vec3(0.96, 0.89, 0.72);
-          float line = smoothstep(0.0, 0.025, fract(vWP.y / 0.2)) * smoothstep(1.0, 0.94, fract(vWP.y / 0.2));
-          c *= 0.86 + 0.14 * line;
-          if (vWP.y < 0.32) c = vec3(0.6, 0.58, 0.56);
+          c = vec3(0.9, 0.84, 0.69);
+          float b = fract(vWP.y / 0.18);
+          c *= (0.9 + 0.12 * (1.0 - b)) * (1.0 - 0.3 * smoothstep(0.86, 0.97, b)) * (0.985 + 0.03 * fract(sin(floor(vWP.y / 0.18) * 91.7) * 437.5));
+          if (vWP.y < 0.32) c = vec3(0.54, 0.52, 0.5);
         } else {
-          if (vWP.z < -0.45) { c = vWP.x < 0.05 ? vec3(0.99,0.93,0.78) : vec3(0.86,0.8,0.96); }
-          else c = vec3(0.72,0.86,0.97);
+          if (vWP.z < -0.45) { c = vWP.x < 0.05 ? vec3(0.93,0.86,0.72) : vec3(0.81,0.78,0.87); }
+          else c = vec3(0.71,0.8,0.84);
           float board = smoothstep(0.14, 0.12, vWP.y);
           float rail = smoothstep(0.015, 0.0, abs(vWP.y - 0.95)) * 0.15;
           c = mix(c, vec3(1.0), board);
@@ -96,40 +35,63 @@ function wallMaterial() {
   return m;
 }
 
+// texture repeats per metre, for the materials that are textured by world position
+const UV_SCALE = {};
+
 function makeMaterials() {
   const S = (color, roughness = 0.7, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness, ...extra });
   const E = (color, emissive, ei = 1, roughness = 0.6) => new THREE.MeshStandardMaterial({ color, emissive, emissiveIntensity: ei, roughness });
-  const wood = woodTexture();
-  const roof = roofTexture(); roof.repeat.set(1, 1);
-  const brick = brickTexture();
-  const tex = (t, rough, rep = [1, 1]) => { t.repeat.set(...rep); return new THREE.MeshStandardMaterial({ map: t, roughness: rough }); };
-  return {
-    Wall: wallMaterial(), WallTrim: S(0xffffff, 0.6), Ceiling: S(0xfffaf2, 0.95),
-    FloorWood: new THREE.MeshStandardMaterial({ map: wood, roughness: 0.5 }), FloorTile: new THREE.MeshStandardMaterial({ map: tileTexture(), roughness: 0.25 }),
-    Glass: new THREE.MeshPhysicalMaterial({ color: 0xcfeaff, roughness: 0.02, transparent: true, opacity: 0.18, depthWrite: false }),
-    Mirror: S(0xdfe8ef, 0.05, { metalness: 0.9 }),
-    Frame: S(0xffffff, 0.5), Wood: S(0x8a5a36, 0.6), WoodDark: S(0x5b3523, 0.55), WoodLight: S(0xd9b384, 0.6), White: S(0xf6f6f2, 0.5),
-    Metal: S(0xc9ced6, 0.3, { metalness: 0.8 }), Black: S(0x1d1d22, 0.5), SofaGreen: S(0x7fb23a, 0.9), SofaGreenDark: S(0x679329, 0.9),
-    Cushion1: S(0xf28b82, 0.9), Cushion2: S(0xfbd46b, 0.9), Blue: S(0x5a96dc, 0.95), BlueDark: S(0x3a6fb5, 0.95), Rose: S(0xe9a0b4, 0.95),
-    Teal: S(0x4fb0aa, 0.9), Orange: S(0xe8883a, 0.9), Red: S(0xc4453b, 0.7), Purple: S(0x9b52a8, 0.8), Plant: S(0x3f9a4b, 0.8), Pot: S(0xb4694a, 0.8),
-    Soil: S(0x4a3424, 1.0), Rope: S(0xd8c08a, 1.0), Carpet: S(0xe7dcc9, 1.0), Pink: S(0xf3a6b8, 0.9), Yellow: S(0xf6d35c, 0.8), Bowl: S(0xf2b84b, 0.4),
-    Water: S(0x8fd3ff, 0.1), LampShade: E(0xfff0c8, 0xffe2a8, 1.2, 0.8), Light: E(0xfff6e0, 0xfff2d0, 1.8, 0.5), Screen: E(0x0a1220, 0x274a7a, 0.6, 0.15),
-    Book1: S(0xb23a48), Book2: S(0x3b6ea5), Book3: S(0xe0b13c), Book4: S(0x5c9a5b), Stone: S(0xa7a9ad, 0.85), Fridge: S(0xe9edf2, 0.35, { metalness: 0.2 }),
-    Counter: S(0xf1eee8, 0.4), Cabinet: S(0xe9dfd0, 0.55), Door: S(0x7a4a30, 0.55), Mat: S(0xf49ac1, 0.95),
-    Tray: S(0x6cc4b8, 0.45), Litter: S(0xd9ccb0, 1.0),
-    Roof: new THREE.MeshStandardMaterial({ map: roof, roughness: 0.85, side: THREE.DoubleSide }),
-    Brick: new THREE.MeshStandardMaterial({ map: brick, roughness: 0.9 }),
-    Concrete: tex(noiseTex('#c9c6c0', ['rgba(0,0,0,0.05)', 'rgba(255,255,255,0.08)']), 0.95, [1, 1]),
-    Paving: tex(noiseTex('#bdb3a3', ['rgba(0,0,0,0.07)', 'rgba(255,255,255,0.08)']), 0.9),
-    Gravel: tex(noiseTex('#b7ad9c', ['#9a8f7f', '#d8cfbf', '#8a8174'], 4000, 2), 1.0),
-    Asphalt: tex(noiseTex('#4a4c50', ['#3d3f43', '#5a5c60'], 3000, 2), 0.95),
-    Curb: S(0xb9b6b0, 0.9), LineWhite: S(0xf4f4f0, 0.6), LineYellow: S(0xf2c43c, 0.6),
-    Fence: S(0xb98a5e, 0.85), FenceDark: S(0x6e4f36, 0.8), Picket: S(0xfbfbf6, 0.6), Hedge: S(0x3f8a3e, 0.95), Leaf: S(0x4d9a4e, 0.9), Trunk: S(0x6b4a2f, 0.9),
-    Moss: S(0x5c9a48, 1.0), Stem: S(0x3e8a3a, 0.9), Mailbox: S(0x3a6fb5, 0.4),
-    FlowerR: S(0xe8414a, 0.7), FlowerY: S(0xffd23f, 0.7), FlowerP: S(0xf27fc2, 0.7), FlowerW: S(0xfbfbfb, 0.7), FlowerB: S(0x6f8cff, 0.7), FlowerO: S(0xff9a3c, 0.7),
-    LampHead: E(0xfff6d8, 0xffd690, 0.2, 0.4),
-    NeighborWall: S(0xc6dbe8, 0.9), NeighborWall2: S(0xf0d6c8, 0.9), NeighborRoof: S(0x55606e, 0.85), NeighborWin: E(0x2b3b52, 0xffc874, 0.0, 0.2),
+  const sets = { grain: TX.grain(), fabric: TX.fabric(), plaster: TX.plaster(), stone: TX.stone(), marble: TX.marble(), brushed: TX.brushed() };
+  const mats = {};
+  // textured: names, material factory, texture set, repeats per metre
+  const tex = (name, color, set, scale, extra = {}) => {
+    UV_SCALE[name] = scale;
+    mats[name] = new THREE.MeshStandardMaterial({ color, roughness: 1, ...set, ...extra });
   };
+  for (const [n, c] of [['Wood', 0x9a6840], ['WoodDark', 0x6a402a], ['WoodLight', 0xe0bc8c], ['Door', 0x8a5638], ['Fence', 0xbd946a], ['FenceDark', 0x7d5c42], ['Trunk', 0x715240]]) tex(n, c, sets.grain, 1.1, { roughness: 0.95 });
+  tex('Cabinet', 0xf3eadc, sets.plaster, 1.2, { roughness: 0.5 });
+  for (const [n, c] of [['SofaGreen', 0x7f9462], ['SofaGreenDark', 0x647a4c], ['Cushion1', 0xd9786a], ['Cushion2', 0xe3b75a], ['Blue', 0x527aa6], ['BlueDark', 0x3b5a80],
+    ['Rose', 0xcd8c99], ['Teal', 0x4a8f8a], ['Orange', 0xcd7c42], ['Carpet', 0xddd0ba], ['Pink', 0xe5a3b2], ['Mat', 0xd989a8], ['Rope', 0xd0b47c]]) tex(n, c, sets.fabric, 3.2);
+  for (const [n, c] of [['Stone', 0xaeb0b2], ['Curb', 0xc2bfb8], ['Soil', 0x4e3726]]) tex(n, c, sets.stone, 1.2);
+  tex('Concrete', 0xcbc8c1, sets.stone, 0.6);
+  tex('Paving', 0xc4b8a6, sets.stone, 0.9);
+  tex('Gravel', 0xffffff, TX.ground(0x9c9384, [0xd3cab9, 0x6f675b, 0xb7a68d], 130), 0.9);
+  tex('Asphalt', 0xffffff, TX.ground(0x47494d, [0x6b6d72, 0x303236, 0x55575b], 200), 0.45);
+  tex('Moss', 0xffffff, TX.ground(0x4f7c3a, [0x6fa04a, 0x35592a], 110), 0.7);
+  tex('Counter', 0xffffff, sets.marble, 0.8);
+  tex('Metal', 0xc9ced6, sets.brushed, 2, { metalness: 0.85, roughness: 0.45 });
+  tex('Fridge', 0xdfe3e8, sets.brushed, 1.2, { metalness: 0.55, roughness: 0.5 });
+  tex('Brick', 0xffffff, TX.brick(), 0.9);
+  tex('Ceiling', 0xfbf5ea, sets.plaster, 0.7, { normalScale: new THREE.Vector2(0.3, 0.3) });
+  tex('WallTrim', 0xffffff, sets.plaster, 1, { roughness: 0.55 });
+  UV_SCALE.FloorWood = 0.5; UV_SCALE.FloorTile = 0.5;
+  mats.FloorWood = new THREE.MeshStandardMaterial({ roughness: 1, ...TX.woodFloor() });
+  mats.FloorTile = new THREE.MeshStandardMaterial({ roughness: 1, ...TX.tileFloor() });
+  UV_SCALE.Wall = 0.7;
+  mats.Wall = wallMaterial(sets.plaster.normalMap);
+  const roof = (rgb) => { const t = TX.shingles(rgb); for (const x of Object.values(t)) x.repeat.set(0.55, 0.55); return new THREE.MeshStandardMaterial({ roughness: 1, side: THREE.DoubleSide, ...t }); };
+  const rug = (map) => new THREE.MeshStandardMaterial({ map, roughness: 1, normalMap: sets.fabric.normalMap });
+  const art = (k) => new THREE.MeshStandardMaterial({ map: TX.painting(k), roughness: 0.55 });
+  return Object.assign(mats, {
+    Curtain: new THREE.MeshStandardMaterial({ color: 0xe9dcc4, roughness: 1, normalMap: sets.fabric.normalMap, side: THREE.DoubleSide, emissive: 0x100d08 }),
+    Tile: S(0xdfe7e2, 0.12),
+    RugLiving: rug(TX.rug(0x2f4a6b, 0xd8c7a3, 0x9b4a3c)), RugBed: rug(TX.rug(0xd9a5ab, 0xf3e6d6, 0x9a5a72, { round: true })),
+    Art0: art(0), Art1: art(1), Art2: art(2), Art3: art(3),
+    Glass: new THREE.MeshPhysicalMaterial({ color: 0xcfeaff, roughness: 0.02, transparent: true, opacity: 0.14, depthWrite: false, envMapIntensity: 2.5 }),
+    Mirror: S(0xe8eef2, 0.03, { metalness: 1, envMapIntensity: 1.8 }),
+    Frame: S(0xf4f2ec, 0.4), White: S(0xf4f2ee, 0.55), Black: S(0x1d1d22, 0.35),
+    Red: S(0xb8463e, 0.7), Purple: S(0x8a5592, 0.8), Plant: S(0x3b8a42, 0.7), Pot: S(0xb4694a, 0.75),
+    Yellow: S(0xf2cd5c, 0.5), Bowl: S(0xe8ac44, 0.25), Water: S(0x6fb8e0, 0.04, { metalness: 0.3 }),
+    LampShade: E(0xfff0c8, 0xffe2a8, 1.1, 0.8), Light: E(0xfff6e0, 0xfff2d0, 2.2, 0.5), Screen: E(0x05090f, 0x1b3458, 0.5, 0.08),
+    Book1: S(0x9c3442), Book2: S(0x355f8e), Book3: S(0xcfa23a), Book4: S(0x508653),
+    Tray: S(0x6cb8ae, 0.35), Litter: S(0xd9ccb0, 1.0),
+    Roof: roof([132, 66, 52]), NeighborRoof: roof([86, 96, 112]),
+    LineWhite: S(0xe6e6e0, 0.6), LineYellow: S(0xe0b23a, 0.6),
+    Picket: S(0xf6f5ef, 0.6), Hedge: S(0x2c5a2a, 0.95), Leaf: S(0x376b33, 0.9), Stem: S(0x3e7a34, 0.9), Mailbox: S(0x35618f, 0.3, { metalness: 0.4 }),
+    FlowerR: S(0xd83a44, 0.55), FlowerY: S(0xf7c93a, 0.55), FlowerP: S(0xe878b8, 0.55), FlowerW: S(0xf7f7f2, 0.55), FlowerB: S(0x6482e8, 0.55), FlowerO: S(0xf58c34, 0.55),
+    LampHead: E(0xfff6d8, 0xffd690, 0.2, 0.4),
+    NeighborWall: S(0xaac0d0, 0.9, { normalMap: sets.plaster.normalMap }), NeighborWall2: S(0xd9bfae, 0.9, { normalMap: sets.plaster.normalMap }), NeighborWin: E(0x2b3b52, 0xffc874, 0.0, 0.08),
+  });
 }
 
 // ------------------------------------------------------------------ zones & navigation
@@ -151,10 +113,19 @@ const AREAS = {
 export async function loadWorld(scene) {
   const mats = makeMaterials();
   const B = new Builder(mats);
+  B.uvScale = UV_SCALE;
   buildHouse(B);
   buildYard(B);
   const house = B.build();
   scene.add(house);
+  scene.add(makeFoliage(B.foliage));
+  scene.add(makeGrass({ lot: LOT, bare: [
+    [-7.25, -6.25, 7.25, 6.25],                                   // the house
+    [-9.35, -6.9, -7.85, 7.6], [7.85, -6.9, 9.35, 7.6],           // gravel paths
+    [-0.55, -8.2, 2.75, -6.2], [0.35, 6.2, 1.65, 10.3], [0.05, 6.0, 1.95, 7.1],   // patio, front walk, porch
+    [1.85, -13.65, 8.85, -8.15],                                  // memorial garden
+    [-9.65, -14.65, 9.65, -13.55], [-9.65, -13.45, -8.65, -7.15], [8.85, -8.25, 9.65, -6.55], [-6.85, 6.15, -5.35, 6.95], [1.95, 6.15, 3.35, 6.95],   // flower beds
+  ] }));
   const info = { colliders: B.colliders, perches: B.perches, lights: B.lights, windows: B.windows, ...B.extra };
 
   let ceiling = null;
@@ -162,10 +133,12 @@ export async function loadWorld(scene) {
   house.traverse((o) => { if (o.isMesh && o.userData.layer === 'roof') { hideInMap.push(o); if (o.name === 'Ceiling') ceiling = o; } });
 
   // ground + sky
-  const gt = grassTexture(); gt.repeat.set(80, 80);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ map: gt, roughness: 1 }));
+  const lawn = TX.ground(0x4b752e, [0x628e38, 0x3a5c25, 0x7a9440], 120);
+  for (const t of Object.values(lawn)) t.repeat.set(180, 180);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.MeshStandardMaterial({ roughness: 1, ...lawn }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.03;
   scene.add(ground);
+  const sky = makeSky(); scene.add(sky.mesh);
   const starGeo = new THREE.BufferGeometry(), sp = [];
   for (let i = 0; i < 900; i++) {
     const u = Math.random() * Math.PI * 2, v = Math.acos(Math.random() * 0.95);
@@ -421,7 +394,7 @@ export async function loadWorld(scene) {
   const sunDir = new THREE.Vector3();
   function setDaylight({ hemi, sun, scene: sc, hr, f, phase = 0 }) {
     const a = ((hr - 6) / 12) * Math.PI;                 // 6:00 east horizon -> 18:00 west
-    sunDir.set(Math.cos(a) * 40, Math.sin(a) * 45 + 3, -12);
+    sunDir.set(Math.cos(a) * 40, Math.max(14, Math.sin(a) * 45 + 3), 18 * Math.cos(a) - 6);   // never from below: at night it is moonlight
     sun.position.copy(sunDir);
     moon.position.set(-Math.cos(a) * 120, Math.max(18, -Math.sin(a) * 110), -60);
     moon.visible = moonHalo.visible = f < 0.35;
@@ -435,18 +408,19 @@ export async function loadWorld(scene) {
     moonHalo.position.copy(moon.position).multiplyScalar(1.03); moonHalo.material.opacity = lit * lit * Math.min(1, (0.35 - f) * 5);
     stars.material.opacity = Math.max(0, (0.55 - f) * 2);
     sun.color.setRGB(1, 0.86 + 0.14 * f - 0.2 * dusk, 0.75 + 0.25 * f - 0.3 * dusk);
-    sun.intensity = 1.25 * Math.max(0, f - 0.12) + 0.08;
+    sun.intensity = 2.6 * Math.max(0, f - 0.12) + 0.1;
+    sky.uniforms.uSky.value.copy(sc.background); sky.uniforms.uDay.value = Math.max(0, Math.min(1, (f - 0.15) * 1.6)); sky.uniforms.uSun.value.copy(sunDir);
     if (f < 0.1) { sun.position.copy(moon.position); sun.color.setRGB(0.62, 0.74, 1); sun.intensity = 0.06 + 0.2 * lit; }   // moonlight
-    hemi.intensity = 0.12 + 0.95 * f;
+    hemi.intensity = 0.1 + 0.42 * f;
     hemi.color.setRGB(0.55 + 0.45 * f, 0.6 + 0.35 * f, 0.85 + 0.03 * f);
-    sc.environmentIntensity = 0.06 + 0.38 * f;
+    sc.environmentIntensity = 0.05 + 0.2 * f;
     for (const l of pls) {
-      if (l.userData.group === 'in') l.intensity = l.userData.base * (1.25 - 0.55 * f);
+      if (l.userData.group === 'in') l.intensity = l.userData.base * (0.9 - 0.62 * f);
       else l.intensity = l.userData.base * Math.max(0, Math.min(1, (0.5 - f) * 3));
     }
-    mats.LampHead.emissiveIntensity = 0.2 + 2.5 * Math.max(0, Math.min(1, (0.5 - f) * 3));
+    mats.LampHead.emissiveIntensity = 0.2 + 1.4 * Math.max(0, Math.min(1, (0.5 - f) * 3));
     mats.NeighborWin.emissiveIntensity = 1.4 * Math.max(0, Math.min(1, (0.55 - f) * 3));
-    mats.Glass.opacity = 0.18 + 0.12 * night;
+    mats.Glass.opacity = 0.1 + 0.16 * night;
   }
 
   return {

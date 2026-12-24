@@ -681,6 +681,7 @@ export class Cat {
     }
     this.prev.x = this.x; this.prev.z = this.z;
 
+    if (this.swipeT > 0) { this.swipeT -= dt; mode = 'fight'; }   // pawing at something
     if (this.ctl?.swipeT > 0 && !this.perch) mode = 'fight';
     this.mode = mode;
     if (this.patT > 0 && Math.random() < dt * 0.4) G.spawnIcon(this, Math.random() < 0.7 ? '❤️' : '💕');

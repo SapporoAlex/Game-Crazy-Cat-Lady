@@ -73,6 +73,7 @@ export class LadyAI {
     if (poop) jobs.push({ kind: 'poop', p: poop, x: poop.x, z: poop.z, y: 0.03 });
     if (G.poops.tray.length) jobs.push({ kind: 'tray', x: W.tray.x, z: W.tray.z, y: W.tray.y, ax: W.tray.ax, az: W.tray.az });
     if (G.bowl.food < G.bowl.max && G.bag > 0) jobs.push({ kind: 'bowl', x: W.bowl.x, z: W.bowl.z, y: W.bowl.y, ax: W.bowl.ax, az: W.bowl.az });
+    for (const m of G.extras?.messes ?? []) jobs.push({ kind: 'mess', m, x: m.x, z: m.z, y: 0.03 });
     if (jobs.length && this.tries < 3) {
       const j = this.task = jobs[Math.floor(Math.random() * jobs.length)];
       if (G.seat) this.stand();
@@ -110,7 +111,8 @@ export class LadyAI {
         this.faceTo(j.x, j.y, j.z, dt);
         if (this.t > 0) break;
         this.tries = 0;
-        if (j.kind === 'poop') { this.api.scoopFloor(j.p); this.state = 'think'; this.t = rnd(0.8, 1.6); }
+        if (j.kind === 'mess') { this.api.cleanMess(j.m); this.state = 'think'; this.t = rnd(0.8, 1.6); }
+        else if (j.kind === 'poop') { this.api.scoopFloor(j.p); this.state = 'think'; this.t = rnd(0.8, 1.6); }
         else if (j.kind === 'tray') { this.api.scoopTray(); this.t = 0.9; if (G.poops.tray.length <= (this.api.guest() ? 1 : 0)) { this.state = 'think'; this.t = rnd(1, 2); } }
         else { this.api.fillBowl(); this.t = 0.8; if (G.bowl.food >= G.bowl.max - (this.api.guest() ? 1 : 0) || G.bag <= (this.api.guest() ? 1 : 0)) { this.state = 'think'; this.t = rnd(1, 2); } }
         break;

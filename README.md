@@ -8,6 +8,23 @@ npm install
 npm run dev      # then open the printed URL
 ```
 
+## Things to do around the house
+
+All silent, all built in code.
+
+- **Ornaments** – cats knock vases, glasses, the teapot and more off the furniture. Press **E** on the mess to sweep it up; a replacement appears next morning. As a cat, press **E** to push one off yourself.
+- **Jigsaw** – a 24-piece cat picture on the little table. Cats climb up and sweep pieces out, sometimes all of them. A paw reaches in first: click or tap it to shoo the cat.
+- **Solitaire** – on the bedroom computer, mid-90s style, with cats on the court cards.
+- **Dinner** – ring a friend, fetch ingredients, cook (don't burn it), let them in and serve.
+- **Grandson** – stays for a couple of days and pesters the cats. A biscuit calms him; so does a squirt of water.
+- **Surprises** – a robot vacuum the cats ride, a ball of wool, and parcels whose boxes they claim.
+
+In two-player these run for the host only; a guest can still play the jigsaw and solitaire.
+
+## Graphics
+
+Sun shadows, ambient occlusion, soft bloom, textured surfaces (painted in code, so there is nothing to download), a cloudy sky, grass and leafy trees. The game drops to cheaper settings by itself on a slow machine; phones start without ambient occlusion. Add `?gfx=low` or `?gfx=high` to the address to choose yourself. The code is in `src/gfx.js` and `src/textures.js`.
+
 ## Controls
 WASD move · Shift run · mouse look (click the canvas; if pointer‑lock is unavailable, hold right‑mouse and drag)
 1 Pat · 2 Kibble · 3 Medicine · 4 Spray bottle · 5 Matchmaker · 6 Litter scoop (or mouse wheel) · E interact · Q pick up / put down a cat · M top‑down map · Esc pause
