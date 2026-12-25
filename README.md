@@ -13,7 +13,7 @@ npm run dev      # then open the printed URL
 All silent, all built in code.
 
 - **Ornaments** – cats knock vases, glasses, the teapot and more off the furniture. Press **E** on the mess to sweep it up; a replacement appears next morning. As a cat, press **E** to push one off yourself.
-- **Jigsaw** – a 24-piece cat picture on the little table. Cats climb up and sweep pieces out, sometimes all of them. A paw reaches in first: click or tap it to shoo the cat.
+- **Jigsaw** – three pictures (in `public/puzzles`, 24 or 25 pieces) on the little table; **New picture** moves on to the next. Cats climb up and sweep pieces out, sometimes all of them, finished picture or not; while you're doing it one comes within seconds. A paw reaches in first: click or tap it to shoo the cat.
 - **Solitaire** – on the bedroom computer, mid-90s style, with cats on the court cards.
 - **Dinner** – ring a friend, fetch ingredients, cook (don't burn it), let them in and serve.
 - **Grandson** – stays for a couple of days and pesters the cats. A biscuit calms him; so does a squirt of water.
@@ -78,7 +78,9 @@ The pause screen and the joining screen show which meeting servers this computer
 - Front door (living room) opens onto a lawn and the street; the back door (kitchen) onto the garden with flowers, a birdbath and the memorial garden. Side paths connect the two. Press E on a door to open/close it.
 - Day and night follow the clock. By day cats stay in. At night, if a door is open while you're outside, cats may head out to stroll, play and scrap. Cats outside come home when hungry, tired, at daybreak or when the doors are shut — climbing in through a window if they must.
 - The front gate stands open: you, a co-op friend and the cats can walk out to the pavement, across the road and a little way past the house on each side. Cars stop and honk for people, but they can hit cats — mind who follows you out.
-- Birds visit the birdbath in the daytime; cats outside will stalk and pounce on them.
+- Birds visit the birdbath and the front lawn in the daytime; cats outside will stalk and pounce on them. Now and then they catch one, carry it indoors and lay it at your feet (E to clean it up). More birds fly in on their own.
+- With the front door open by day, kittens and young cats head out to play in the front yard.
+- **Rats:** more than 5 poops left on the floor for two mornings brings rats in. They squeak, multiply while the mess stays, and get hunted by your cats. Clean the floor and they start to leave.
 - A newspaper (date + a cat fact headline) lands on the doorstep every morning. Read it, recycle it, or let them pile up.
 
 ## Around the house
@@ -100,7 +102,8 @@ The pause screen and the joining screen show which meeting servers this computer
 
 ## People on the street
 - Neighbours walk past all day long (about 7:00 to 20:30) on either pavement, and turn their heads to look at you. They disappear once they're well past the house.
-- **The kitnapper**: once every 7 to 14 days somebody in a mask creeps past after dark, with a stop at the gate for a good look. If they can see a cat outside (not indoors, in your arms, on your lap or hidden behind the house) they go after it, stuff it in a sack and run. If they get away the cat is gone for good.
+- Spray a neighbour with the water bottle and they run off screaming.
+- **The kitnapper**: somebody in a mask turns up when a cat has been out the front for a few seconds (then lies low for a while), and calls by at least once every 10 days regardless, with a stop at the gate for a good look. If they can see a cat outside (not indoors, in your arms, on your lap or hidden behind the house) they go after it, stuff it in a sack and run. If they get away the cat is gone for good.
 - Spray them with the water bottle (4) at any point, even with a cat in the sack, and they drop the cat and bolt across the road. Sometimes they make it, sometimes a car gets them.
 - Scaring them off cures every living cat and fills up all their stats. The TV, whatever channel it's on, breaks into a news report about it as soon as it's on and somebody is in the house (until the end of the next day).
 - They stay away on nights when the graves open. The code is in `src/people.js`; the report is `drawReport` in `src/media.js`.

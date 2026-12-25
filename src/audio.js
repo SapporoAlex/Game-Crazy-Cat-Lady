@@ -74,6 +74,27 @@ export function pop(freq = 700, vol = 0.25) {
   o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.2);
 }
 export function chime() { pop(660, 0.2); setTimeout(() => pop(880, 0.2), 110); setTimeout(() => pop(1175, 0.2), 220); }
+/** a rat: two or three thin, high squeals */
+export function squeak(vol = 0.2) {
+  if (!ctx || !enabled) return;
+  const t = ctx.currentTime, n = 2 + Math.floor(Math.random() * 2);
+  for (let i = 0; i < n; i++) {
+    const o = ctx.createOscillator(), g = ctx.createGain(), s = t + i * 0.09, f = 2600 + Math.random() * 900;
+    o.type = 'triangle'; o.frequency.setValueAtTime(f, s); o.frequency.exponentialRampToValueAtTime(f * 1.45, s + 0.03); o.frequency.exponentialRampToValueAtTime(f * 1.1, s + 0.07);
+    g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(vol * 0.6, s + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.075);
+    o.connect(g); g.connect(master); o.start(s); o.stop(s + 0.08);
+  }
+}
+/** somebody who has just had a faceful of water */
+export function scream(pitch = 1, vol = 0.25) {
+  if (!ctx || !enabled) return;
+  const t = ctx.currentTime, dur = 0.8, o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
+  o.type = 'sawtooth'; o.frequency.setValueAtTime(500 * pitch, t); o.frequency.exponentialRampToValueAtTime(950 * pitch, t + 0.15); o.frequency.linearRampToValueAtTime(720 * pitch, t + dur);
+  lfo.frequency.value = 11; lg.gain.value = 35 * pitch; lfo.connect(lg); lg.connect(o.frequency);
+  f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 1.6;
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.07); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(f); f.connect(g); g.connect(master); o.start(t); lfo.start(t); o.stop(t + dur); lfo.stop(t + dur);
+}
 export function honk() {
   if (!ctx || !enabled) return;
   const t = ctx.currentTime, g = ctx.createGain();

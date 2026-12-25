@@ -32,16 +32,23 @@ function makeBird(kind) {
 }
 
 export class Birds {
-  constructor(scene, bath) { this.scene = scene; this.bath = bath; this.list = []; this.timer = 6; }
+  constructor(scene, bath, lawn) { this.scene = scene; this.bath = bath; this.lawn = lawn; this.list = []; this.timer = 6; this.lawnT = 3; }
 
   landed() { return this.list.filter((b) => b.state === 'perch'); }
 
-  spawn() {
-    const n = 1 + (Math.random() < 0.4 ? 1 : 0);
+  /** a cat has it: it's gone from the garden */
+  take(b) { const i = this.list.indexOf(b); if (i >= 0) { this.list.splice(i, 1); this.scene.remove(b.mesh); } }
+
+  /** a pair (or so) flies in, to the birdbath or (front) down onto the front lawn */
+  spawn(front = false) {
+    const n = front ? 2 + (Math.random() < 0.4 ? 1 : 0) : 1 + (Math.random() < 0.4 ? 1 : 0);
+    const spot = front ? this.lawn?.() : null;
+    if (front && !spot) return;
     for (let i = 0; i < n; i++) {
+      const to = front ? new THREE.Vector3(spot.x + rnd(-0.8, 0.8), 0.045, spot.z + rnd(-0.5, 0.5)) : this.rimSpot();
       const mesh = makeBird(KINDS[Math.floor(Math.random() * KINDS.length)]);
-      const a = rnd(0, Math.PI * 2), from = new THREE.Vector3(this.bath.x + Math.cos(a) * 25, rnd(6, 10), this.bath.z + Math.sin(a) * 25);
-      const b = { mesh, state: 'in', t: 0, dur: rnd(3, 5), from, to: this.rimSpot(), life: rnd(18, 45), hopT: rnd(1, 3), flap: Math.random() * 6 };
+      const a = rnd(0, Math.PI * 2), from = new THREE.Vector3(to.x + Math.cos(a) * 25, rnd(6, 10), to.z + Math.sin(a) * 25);
+      const b = { mesh, state: 'in', t: 0, dur: rnd(3, 5), from, to, front, home: to.clone(), life: front ? rnd(30, 70) : rnd(18, 45), hopT: rnd(1, 3), flap: Math.random() * 6 };
       mesh.position.copy(from);
       this.scene.add(mesh); this.list.push(b);
     }
@@ -66,7 +73,9 @@ export class Birds {
   update(dt, G) {
     const day = G.hour >= 5 && G.hour < 21;
     this.timer -= dt;
-    if (day && this.timer <= 0) { if (this.list.length < 3) this.spawn(); this.timer = rnd(15, 35); }
+    if (day && this.timer <= 0) { if (this.list.filter((b) => !b.front).length < 3) this.spawn(); this.timer = rnd(15, 35); }
+    this.lawnT -= dt;
+    if (day && !G.title && this.lawnT <= 0) { if (this.list.filter((b) => b.front).length < 6) this.spawn(true); this.lawnT = rnd(6, 14); }
     const P = G.player.pos;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const b = this.list[i], m = b.mesh, u = m.userData;
@@ -81,7 +90,7 @@ export class Birds {
         const d = m.position.clone().sub(prev);
         if (d.lengthSq() > 1e-8) m.rotation.y = Math.atan2(d.x, d.z);
         if (k >= 1) {
-          if (b.state === 'in') { b.state = 'perch'; chirp(1); m.rotation.y = Math.atan2(this.bath.x - m.position.x, this.bath.z - m.position.z) + Math.PI; }
+          if (b.state === 'in') { b.state = 'perch'; chirp(1); m.rotation.y = b.front ? rnd(0, 6.28) : Math.atan2(this.bath.x - m.position.x, this.bath.z - m.position.z) + Math.PI; }
           else { this.scene.remove(m); this.list.splice(i, 1); continue; }
         }
       } else if (b.state === 'perch') {
@@ -91,13 +100,13 @@ export class Birds {
         if (b.hopT <= 0) {
           b.hopT = rnd(1.5, 4);
           const a = Math.atan2(m.position.z - this.bath.z, m.position.x - this.bath.x) + rnd(-0.7, 0.7);
-          b.from = m.position.clone(); b.to = this.rimSpot(a); b.hop = 0;
+          b.from = m.position.clone(); b.to = b.front ? new THREE.Vector3(b.home.x + rnd(-0.5, 0.5), 0.045, b.home.z + rnd(-0.35, 0.35)) : this.rimSpot(a); b.hop = 0;
           if (Math.random() < 0.3) chirp(rnd(0.9, 1.2));
         }
         if (b.hop != null) {
           b.hop += dt * 3; const k = Math.min(1, b.hop);
           m.position.lerpVectors(b.from, b.to, k); m.position.y += Math.sin(k * Math.PI) * 0.06;
-          m.rotation.y = Math.atan2(this.bath.x - m.position.x, this.bath.z - m.position.z) + Math.PI + Math.sin(G.time + i) * 0.6;
+          m.rotation.y = b.front ? Math.atan2(b.to.x - b.from.x, b.to.z - b.from.z) : Math.atan2(this.bath.x - m.position.x, this.bath.z - m.position.z) + Math.PI + Math.sin(G.time + i) * 0.6;
           if (k >= 1) b.hop = null;
         }
         if (b.life <= 0 || !day) this.flyOff(b);
@@ -106,7 +115,7 @@ export class Birds {
         else for (const c of G.cats) {
           if (c.dead || (G.title && c.act !== 'stalk')) continue;   // title screen: only the cued stalker gets close
           const d = Math.hypot(c.x - m.position.x, c.z - m.position.z);
-          if (d < (c.act === 'stalk' ? 0.8 : 1.9)) { this.flyOff(b); break; }
+          if (d < (c.act === 'stalk' || c.act === 'jump' ? (b.front ? 0.5 : 0.8) : b.front ? 1.0 : 1.9)) { this.flyOff(b); break; }
         }
       }
     }

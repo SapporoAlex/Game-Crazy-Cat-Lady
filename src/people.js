@@ -1,8 +1,9 @@
-// People on the street: neighbours who walk past every day and turn their heads to look at you, and once every
-// 7 to 14 days a kitnapper, who steals a cat if they see one outside. Spray them and they bolt across the road.
+// People on the street: neighbours who walk past every day and turn their heads to look at you (spray one and they
+// run off screaming), and a kitnapper, who turns up when a cat is out the front, and at least every 10 days anyway.
+// Spray the kitnapper and they bolt across the road.
 // The host runs all of this; a co-op guest only draws it (net / applyNet).
 import * as THREE from 'three';
-import { thud, meow, honk } from './audio.js';
+import { thud, meow, honk, scream } from './audio.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { add, group, std, cloth, skinMat, loft, makeHead, makeHair, makeArm, makeLeg, weld } from './human.js';
 
@@ -12,7 +13,9 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const NEAR = 11.45, FAR = 18.75, EDGE = 34;   // the two pavements, and how far off they appear and disappear
 export const KID_ID = -7;                     // stands in for a cat's id when a co-op guest sprays the kitnapper
 const STATES = ['walk', 'lurk', 'stalk', 'back', 'run', 'kerbwards', 'kerb', 'cross', 'off', 'dead'];
-export const nextVisit = (day) => day + 7 + Math.floor(Math.random() * 8);
+export const nextVisit = (day) => day + 4 + Math.floor(Math.random() * 6);   // never more than 10 days apart
+export const PASSER_ID = -1000;               // the same trick as KID_ID, for neighbours: PASSER_ID - their id
+const REST = 10 * 12;                          // seconds (10 game hours) before a cat outside can bring them back
 
 const SKIN = [0xf6d3b8, 0xe8b48c, 0xc68a5e, 0x8d5a3a, 0x5f3d2a], HAIR = [0x2a1c14, 0x5a3a22, 0xb5793a, 0xe0c070, 0x8a8a90, 0xa33b22],
   TOPS = [0xd8574a, 0x4a7fd8, 0x55a868, 0xe6b23c, 0x8f63c9, 0xe88fb0, 0x4db6b0, 0xf0f0ea], LEGS = [0x2f3a5a, 0x3a3a40, 0x6b5a45, 0x4d6a8a, 0x7a3f55];
@@ -92,11 +95,11 @@ export class People {
   constructor(api) { this.api = api; this.list = []; this.kid = null; this.clear(); }
   clear() {
     for (const p of [...this.list, this.kid]) if (p) dispose(this.api.scene, p.A);
-    this.list = []; this.kid = null; this.timer = 5; this.nextId = 1; this.next = nextVisit(1); this.at = rnd(21.2, 22.6); this.news = 0;
+    this.list = []; this.kid = null; this.timer = 5; this.nextId = 1; this.next = nextVisit(1); this.at = rnd(9, 19); this.news = 0; this.outT = 0; this.cool = 0;
   }
   // a visit cut short by leaving the game still counts as to come
   toJSON() { return { next: this.kid && !this.kid.done ? this.api.G.day : this.next, news: this.news }; }
-  load(d) { this.next = d?.next ?? nextVisit(this.api.G.day); this.news = d?.news ?? 0; }
+  load(d) { this.next = Math.min(d?.next ?? nextVisit(this.api.G.day), this.api.G.day + 9); this.news = d?.news ?? 0; this.cool = this.api.G.t; }
   get hr() { return (this.api.G.t / 12) % 24; }
   /** the cat in the sack, if there is one (it isn't in G.cats meanwhile) */
   get loot() { return this.kid?.loot ?? null; }
@@ -112,6 +115,7 @@ export class People {
   stepPasser(p, dt) {
     const { G } = this.api;
     p.x += p.dir * p.v * dt;
+    if (p.flee) return Math.abs(p.x) <= EDGE;
     // step aside for anyone standing in the way
     let want = 0;
     for (const q of [G.player, ...G.others, ...this.list, this.kid]) {
@@ -124,11 +128,20 @@ export class People {
     return Math.abs(p.x) <= EDGE;
   }
 
+  /** a neighbour gets a faceful of water and legs it. True if it did something */
+  splash(p, fromX) {
+    if (!p || p.flee) return false;
+    p.flee = true; p.dir = p.x >= fromX ? 1 : -1; p.v = rnd(4.2, 5); p.yaw = -p.dir * Math.PI / 2;
+    scream(0.8 + (p.seed % 7) / 12);
+    this.api.toast(['😱 "AAAGH! You mad old bat!"', '😱 "Help! She\'s got a water bottle!"', '😱 "Not the hair! NOT THE HAIR!"'][p.seed % 3], 'warn');
+    return true;
+  }
+
   // ------------------------------------------------------------ the kitnapper
   startKid(o = {}) {
     const dir = Math.random() < 0.5 ? 1 : -1;
     const A = makePerson(4, true); this.api.scene.add(A.g);
-    this.kid = { state: 'walk', x: -dir * 24, z: NEAR, dir, yaw: -dir * Math.PI / 2, path: [], t: 0, repath: 0, held: 0, loot: null, target: null, name: '', lurked: false, done: false, giveUp: 0, A, ...o };
+    this.kid = { state: 'walk', x: -dir * (o.from ?? 24), z: NEAR, dir, yaw: -dir * Math.PI / 2, path: [], t: 0, repath: 0, held: 0, loot: null, target: null, name: '', lurked: false, done: false, giveUp: 0, A, ...o };
     this.api.toast('🦹 Somebody in a mask is creeping down the street with a sack… are all your cats indoors?', 'warn');
     return this.kid;
   }
@@ -137,7 +150,7 @@ export class People {
     if (!k.done) this.planNext();
     dispose(this.api.scene, k.A); this.kid = null;
   }
-  planNext() { if (this.kid) this.kid.done = true; this.next = nextVisit(this.api.G.day); this.at = rnd(21.2, 22.6); }
+  planNext() { if (this.kid) this.kid.done = true; this.next = nextVisit(this.api.G.day); this.at = rnd(9, 19); this.cool = this.api.G.t + REST; }
   /** a cat they could steal: outside, not in someone's arms or on their lap, and not hidden behind the house */
   sees(c) {
     const k = this.kid, W = this.api.G.world;
@@ -195,7 +208,7 @@ export class People {
       }
       case 'lurk':   // a good long look over the gate
         this.face(Math.sin(k.t * 0.7) * 0.8, -1, dt, 3);
-        if (k.t > 12) { k.state = 'walk'; k.t = 0; }
+        if (k.t > 25) { k.state = 'walk'; k.t = 0; }
         this.hunt(); break;
       case 'stalk': {
         const c = k.target;
@@ -265,8 +278,13 @@ export class People {
       this.timer -= dt;
       if (this.timer <= 0) { this.timer = rnd(12, 34); if (hr > 7 && hr < 20.5 && this.list.length < 4) this.addPasser(); }
       for (let i = this.list.length - 1; i >= 0; i--) if (!this.stepPasser(this.list[i], dt)) { dispose(this.api.scene, this.list[i].A); this.list.splice(i, 1); }
-      // after dark, when the cats might be out (never on a night when the graves open)
-      if (!this.kid && G.day >= this.next && hr >= this.at && hr < 23.9 && !G.spook.night) this.startKid();
+      // a cat out the front brings them round; otherwise they call by at least every 10 days (never on a night when the graves open)
+      const out = G.cats.some((c) => !c.dead && !c.inside && c.z > 6 && c.act !== 'carried' && c.act !== 'lap');
+      this.outT = out ? this.outT + dt : 0;
+      if (!this.kid && !G.spook.night && hr >= 7 && hr < 23.5) {
+        if (this.outT > 12 && G.t >= this.cool) this.startKid({ from: 17 });
+        else if (G.day > this.next || G.day === this.next && hr >= this.at) this.startKid();
+      }
       if (this.kid) this.stepKid(dt);
       if (this.news && G.day > this.news + 1) this.news = 0;   // old news
     } else for (const p of [...this.list, this.kid]) if (p?.net) { const f = Math.min(1, dt * 9); p.x += (p.net[0] - p.x) * f; p.z += (p.net[1] - p.z) * f; p.yaw += wrap(p.net[2] - p.yaw) * f; }
@@ -285,6 +303,7 @@ export class People {
     const dx = you.x - p.x, dz = you.z - z, d = Math.hypot(dx, dz), rel = wrap(Math.atan2(-dx, -dz) - p.yaw);
     const on = look && d < 13 && Math.abs(rel) < 2.3;
     const f = Math.min(1, dt * 4);
+    if (p.flee) { A.arms[0].rotation.x = 2.7 + Math.sin(A.walk * 1.7) * 0.4; A.arms[1].rotation.x = 2.7 - Math.sin(A.walk * 1.7) * 0.4; }
     A.look += ((on ? clamp(rel, -1.55, 1.55) : 0) - A.look) * f; A.tilt += ((on ? clamp(Math.atan2(you.y - 1.5, d), -0.6, 0.4) : 0) - A.tilt) * f;
     A.up.rotation.y = A.look * 0.2; A.head.rotation.set(A.tilt, A.look * 0.8, 0, 'YXZ');
   }
@@ -303,11 +322,15 @@ export class People {
   // ------------------------------------------------------------ co-op
   net() {
     const k = this.kid, f = (v) => +v.toFixed(2);
-    return { p: this.list.map((p) => [p.id, p.seed, p.dir, f(p.x), f(p.z + p.off)]), k: k ? [STATES.indexOf(k.state), f(k.x), f(k.z), f(k.yaw), k.name] : 0 };
+    return { p: this.list.map((p) => [p.id, p.seed, p.dir, f(p.x), f(p.z + p.off), p.flee ? 1 : 0]), k: k ? [STATES.indexOf(k.state), f(k.x), f(k.z), f(k.yaw), k.name] : 0 };
   }
   applyNet(m) {
     if (!m) return;
-    for (const [id, seed, dir, x, z] of m.p) { const p = this.list.find((q) => q.id === id) ?? this.addPasser({ id, seed, dir, x, z }); p.net = [x, z, p.yaw]; }
+    for (const [id, seed, dir, x, z, flee] of m.p) {
+      const p = this.list.find((q) => q.id === id) ?? this.addPasser({ id, seed, dir, x, z });
+      if (flee && !p.flee) { p.flee = true; p.yaw = -dir * Math.PI / 2; scream(0.8 + (seed % 7) / 12); }
+      p.net = [x, z, p.yaw];
+    }
     for (let i = this.list.length - 1; i >= 0; i--) if (!m.p.some((r) => r[0] === this.list[i].id)) { dispose(this.api.scene, this.list[i].A); this.list.splice(i, 1); }
     if (!m.k) { if (this.kid) { dispose(this.api.scene, this.kid.A); this.kid = null; } return; }
     const [s, x, z, yaw, name] = m.k;

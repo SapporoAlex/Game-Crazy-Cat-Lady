@@ -134,7 +134,7 @@ export class Activities {
     this.tableTex = null;
     this.jigsaw = new Jigsaw(closed, () => { if (this.tableTex) this.tableTex.needsUpdate = true; });
     this.jigsaw.onShoo = () => this.shoo();
-    this.jigsaw.onComplete = () => { this.api.toast('🧩 The jigsaw is finished! Your cats come to admire it', 'good'); this.cheer(8); };
+    this.jigsaw.onComplete = () => { this.api.toast('🧩 The jigsaw is finished! Your cats come to admire it… a bit too closely', 'good'); this.cheer(8); this.puzzleT = Math.min(this.puzzleT, rnd(6, 14)); };
     this.tableTex = new THREE.CanvasTexture(this.jigsaw.table); this.tableTex.colorSpace = THREE.SRGBColorSpace; this.tableTex.anisotropy = 4;
     mesh(scene, new THREE.PlaneGeometry(0.92, 0.62), new THREE.MeshStandardMaterial({ map: this.tableTex, roughness: 0.7 }), PUZZLE.x, 0.615, PUZZLE.z).rotation.x = -Math.PI / 2;
     this.build();
@@ -209,7 +209,7 @@ export class Activities {
     Object.assign(this.vac, { x: DOCK.x, z: DOCK.z, yaw: -2, on: false, rider: null }); this.vac.perch.occ = null;
     Object.assign(this.yarn, { x: -2.0, z: 1.4, vx: 0, vz: 0 });
     this.parcel.state = 'none'; this.parcel.perch.occ = null;
-    this.nextDinner = 3; this.nextKid = 5; this.nextParcel = 2; this.mischiefT = 20; this.puzzleT = 15; this.pawT = 4; this.lastDay = null; this.lastHour = null;
+    this.nextDinner = 3; this.nextKid = 5; this.nextParcel = 2; this.mischiefT = 20; this.puzzleT = 15; this.pawT = 4; this.comingT = 0; this.wasPlaying = false; this.lastDay = null; this.lastHour = null;
     this.jigsaw.load(null);
     this.sync();
   }
@@ -294,21 +294,48 @@ export class Activities {
   get puzzleSpot() { return this.G.world.perches.find((p) => p.n === 'puzzle'); }
   /** the cat on the jigsaw table, if there is one */
   get puzzleVisitor() { const c = this.puzzleSpot?.occ; return c && !c.dead && c.act === 'perched' ? c : null; }
-  /** the jigsaw is irresistible: once you've placed a few pieces, a cat will be along to ruin it */
+  /** a cat to come and ruin the jigsaw. While you're doing it, anybody will do: asleep, hungry or out in the garden */
+  jigsawCat(playing) {
+    const ok = this.G.cats.filter((c) => !c.dead && !c.ctl && !c.fighting && !c.love && !c.jump && !c.caught && !['carried', 'lap', 'poop'].includes(c.act) && c.canReach(this.puzzleSpot));
+    const keen = ok.filter((c) => !c.sick && !c.sleeping && !c.hungry && c.inside);
+    if (!playing) return pick(keen.filter((c) => !c.perch)) ?? pick(keen);
+    const P = this.G.player.pos, near = (list) => list.sort((a, b) => Math.hypot(a.x - P.x, a.z - P.z) - Math.hypot(b.x - P.x, b.z - P.z))[0];
+    return near(keen) ?? near(ok.filter((c) => !c.sick && c.inside)) ?? near(ok);
+  }
+  /** the jigsaw is irresistible: once you've placed a piece, a cat will be along to ruin it, finished picture or not */
   puzzleCat(dt) {
-    const table = this.puzzleSpot, G = this.G;
+    const table = this.puzzleSpot, G = this.G, J = this.jigsaw;
     if (!table) return;
-    if (!table.occ && this.jigsaw.placed > 0 && (this.puzzleT -= dt) <= 0) {
-      const up = G.cats.filter((c) => !c.dead && !c.ctl && !c.sick && !c.hungry && !c.sleeping && !c.needPoop && c.inside && ['idle', 'walk', 'perched', 'watchTV'].includes(c.act));
-      const c = pick(up.filter((c) => !c.perch)) ?? pick(up);
-      if (c?.perch) { c.leavePerch(); this.puzzleT = 1.5; }   // down off that one first
-      else this.puzzleT = c && c.goPerch((p) => p === table) ? rnd(15, 32) : 4;
+    const playing = J.open;
+    if (playing && !this.wasPlaying) this.puzzleT = Math.min(this.puzzleT, rnd(6, 10));   // you sit down; they notice
+    this.wasPlaying = playing;
+    const coming = table.occ && table.occ.act !== 'perched' ? table.occ : null;
+    if (coming) {
+      // while you're playing they don't dawdle (or get distracted on the way)
+      this.comingT += dt;
+      if (playing && this.comingT > 4 && !coming.jump) {
+        Object.assign(coming, { x: table.ax, z: table.az, y: 0, prev: { x: table.ax, z: table.az }, path: [], sleeping: false });
+        coming.startJump(table.x, table.y, table.z, 'perched'); this.comingT = 0;
+      }
+    } else this.comingT = 0;
+    if (!table.occ && J.placed > 0 && (this.puzzleT -= dt) <= 0) {
+      const c = this.jigsawCat(playing);
+      if (!c) this.puzzleT = 2;
+      else {
+        if (c.sleeping) c.wake();
+        c.sleeping = false; c.endPlay(); c.tvAt = null;
+        if (c.perch) { c.leavePerch(); this.puzzleT = 1.5; }   // down off that one first
+        else if (c.goPerch((p) => p === table)) this.puzzleT = rnd(15, 30);
+        else if (playing) { table.occ = c; c.perch = table; c.path = []; c.act = 'toPerch'; this.puzzleT = rnd(15, 30); }   // no way through: they find one
+        else this.puzzleT = 4;
+        if (table.occ === c) c.nosy = true;
+      }
     }
     const c = this.puzzleVisitor;
-    const J = this.jigsaw;
     J.tick(dt);   // a paw already on the board finishes its move, or backs away
-    if (!c || c.ctl || c.sleeping || !J.placed) { if (J.paw?.state === 'reach') J.paw.state = 'back'; this.pawT = 4; J.visitor(c?.name ?? null); return; }
-    if (this.pawT === 4) { this.api.icon(c, '👀'); this.api.toast(`🧩 ${c.name} is on your jigsaw… shoo them off!`, 'warn'); }
+    if (!c || c.ctl || !J.placed) { if (J.paw?.state === 'reach') J.paw.state = 'back'; this.pawT = 4; J.visitor(c?.name ?? null); return; }
+    if (c.sleeping) { if (!playing) { J.visitor(c.name); return; } c.wake(); c.sleeping = false; }
+    if (this.pawT === 4) { this.api.icon(c, '👀'); this.api.toast(`🧩 ${c.name} is on your jigsaw… shoo them off!`, 'warn'); if (playing) this.pawT = 1.5; }
     this.jigsaw.visitor(c.name);
     c.actT = Math.max(c.actT, 3);   // they're not leaving on their own while there's still something to wreck
     if (J.paw || (this.pawT -= dt) > 0) return;
@@ -328,7 +355,7 @@ export class Activities {
   /** off the table with you */
   shoo() {
     const c = this.puzzleVisitor; if (!c) return;
-    c.scare(2.5, PUZZLE.x, PUZZLE.z); this.api.icon(c, '💨'); this.puzzleT = rnd(25, 50);
+    c.scare(2.5, PUZZLE.x, PUZZLE.z); this.api.icon(c, '💨'); this.puzzleT = this.jigsaw.open ? rnd(9, 16) : rnd(25, 50);
     this.jigsaw.visitor(null);
   }
 

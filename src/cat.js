@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { CatModel } from './catModel.js';
+import { preyMesh } from './critters.js';
 import { COATS } from './fur.js';
 import { meow, hiss, thud } from './audio.js';
 
@@ -51,10 +52,10 @@ export const setNextId = (n) => { nextId = Math.max(nextId, n); };
 
 // fields that are saved / restored
 // a steered cat (cat.ctl, see catplay.js) drops back to the player's control from any of these
-const STEER = new Set(['idle', 'walk', 'greet', 'toBowl', 'toPerch', 'toTray', 'toWindow', 'goSleep', 'toTV', 'toLap', 'watchTV', 'sickLie', 'stalk', 'flee']);
+const STEER = new Set(['deliver', 'idle', 'walk', 'greet', 'toBowl', 'toPerch', 'toTray', 'toWindow', 'goSleep', 'toTV', 'toLap', 'watchTV', 'sickLie', 'stalk', 'flee']);
 const FIGHT_HURT = 4.2;   // health a cat loses per game hour of fighting
 const SAVED = ['id', 'name', 'sex', 'coat', 'age', 'health', 'hunger', 'energy', 'stress', 'affection', 'sick', 'hungry', 'sleeping', 'dead', 'injured',
-  'pregnant', 'pregT', 'cooldown', 'fatherId', 'causeOfDeath', 'motherId', 'kittens', 'kittenIds', 'yaw', 'needPoop', 'poopHour', 'poopedToday', 'deathDay', 'baseSpeed'];
+  'pregnant', 'pregT', 'cooldown', 'fatherId', 'causeOfDeath', 'motherId', 'kittens', 'kittenIds', 'yaw', 'needPoop', 'poopHour', 'poopedToday', 'deathDay', 'baseSpeed', 'caught'];
 
 export class Cat {
   constructor(G, o = {}) {
@@ -78,7 +79,8 @@ export class Cat {
     this.eatT = 0; this.love = null; this.loveT = 0; this.fightAng = Math.random() * 6; this.hissT = 0; this.mewT = rnd(5, 20);
     this.baseSpeed = rnd(0.85, 1.1);
     this.playPartner = null; this.playT = 0; this.lead = false; this.playTgt = null; this.swapT = 0;
-    this.win = null; this.stalkBird = null; this.poopT = 0;
+    this.win = null; this.stalkBird = null; this.stalkRat = null; this.poopT = 0;
+    this.caught = null; this.mouth = null; this.deliverT = 0;   // what's in their mouth, for you
 
     this.model = new CatModel(this.coat);
     this.group = this.model.group;
@@ -300,10 +302,10 @@ export class Cat {
     if (this.jump) this.afterJump = 'flee';
   }
 
-  releasePerch() { if (this.perch) { this.perch.occ = null; this.perch = null; } }
+  releasePerch() { this.nosy = false; if (this.perch) { this.perch.occ = null; this.perch = null; } }
   leavePerch() {
     if (this.perch) {
-      const p = this.perch; p.occ = null; this.perch = null;
+      const p = this.perch; p.occ = null; this.perch = null; this.nosy = false;
       this.startJump(p.ax, 0, p.az, 'idle');
     }
   }
@@ -348,11 +350,71 @@ export class Cat {
 
   tryStalk() {
     if (this.G.title && !this.titleStalk) return false;   // on the title screen the pounces are cued (title.js)
-    const birds = this.G.birds.landed();
-    let best = null, bd = 9;
-    for (const b of birds) { const d = Math.hypot(b.mesh.position.x - this.x, b.mesh.position.z - this.z); if (d < bd) { bd = d; best = b; } }
-    if (!best || this.age < 0.8) return false;
-    this.stalkBird = best; this.act = 'stalk'; this.path = []; return true;
+    if (this.age < 0.5 || this.caught) return false;
+    let best = null, rat = null, bd = 9;
+    const inside = this.inside;
+    for (const b of this.G.birds.landed()) { const d = Math.hypot(b.mesh.position.x - this.x, b.mesh.position.z - this.z); if (d < bd && !inside) { bd = d; best = b; } }
+    for (const r of this.G.critters?.rats ?? []) { const d = Math.hypot(r.x - this.x, r.z - this.z); if (d < bd && inside) { bd = d; rat = r; best = null; } }
+    if (!best && !rat) return false;
+    this.stalkBird = best; this.stalkRat = rat; this.act = 'stalk'; this.path = []; this.stalkT = 0; return true;
+  }
+
+  /** the pounce lands on it, or it gets away */
+  pounce(bx, bz) {
+    const G = this.G, bird = this.stalkBird, rat = this.stalkRat;
+    const skill = this.age < 1.2 ? 0.25 : this.age > 14 ? 0.12 : 0.45;
+    const got = !G.title && Math.random() < skill + (rat ? 0.15 : 0);
+    const a = Math.atan2(bx - this.x, bz - this.z);
+    let t = { x: bx - Math.sin(a) * (got ? 0.1 : 0.45), z: bz - Math.cos(a) * (got ? 0.1 : 0.45) };
+    if (rat) { if (got) G.critters.kill(rat); else G.critters.spook(rat, this.x, this.z); }
+    else { if (got) G.birds.take(bird); G.birds.scare(bx, bz, 3); }
+    G.spawnIcon(this, got ? '😼' : '❗');
+    if (got) { this.caught = rat ? 'rat' : 'bird'; this.deliverT = 0; G.toast(`${this.name} caught a ${this.caught}! ${rat ? '🐀' : '🐦'}`, 'warn'); }
+    else if (bird && Math.hypot(G.player.pos.x - this.x, G.player.pos.z - this.z) < 12) G.toast(`${this.name} pounced at the birds! 🐦`);
+    this.stalkBird = this.stalkRat = null;
+    this.startJump(t.x, 0, t.z, 'pounced', rat ? 0.25 : 0.55);
+  }
+
+  /** carry it indoors and lay it at your feet; returns the animation to play */
+  deliver(dt, spd) {
+    const G = this.G, W = G.world, P = G.player;
+    if (!this.caught) { this.act = 'idle'; this.actT = 1; return 'stand'; }
+    this.deliverT += dt;
+    const home = !G.player.dead && W.inHouse(P.pos.x, P.pos.z);
+    let to = home ? { x: P.pos.x - Math.sin(P.yaw) * 0.75, z: P.pos.z - Math.cos(P.yaw) * 0.75 } : { x: 1, z: 4.9 };   // you're out: just inside the front door
+    if (home && (!W.inHouse(to.x, to.z) || !W.free(to, 0.15, true))) to = { x: P.pos.x, z: P.pos.z };
+    const d = Math.hypot(to.x - this.x, to.z - this.z);
+    const there = this.inside && (d < 0.3 || (home && Math.hypot(P.pos.x - this.x, P.pos.z - this.z) < 0.85));
+    if (there || this.deliverT > 60) {
+      if (!this.inside) { this.x = 1; this.z = 4.9; this.prev = { x: 1, z: 4.9 }; }   // hopelessly shut out
+      const front = { x: this.x + Math.sin(this.yaw) * 0.25, z: this.z + Math.cos(this.yaw) * 0.25 };
+      G.critters.addGift(this.caught, front.x, front.z, this.name);
+      G.toast(`🎁 ${this.name} has brought you a present… a dead ${this.caught}. [E] to clean it up`, 'warn');
+      this.caught = null; this.path = []; this.act = 'idle'; this.idlePose = 'sit'; this.actT = 6; this.affection = Math.min(100, this.affection + 4);
+      return 'sit';
+    }
+    this.repathT = (this.repathT ?? 0) - dt;
+    if (this.repathT <= 0 || !this.path.length) {
+      this.repathT = 0.8;
+      const p = W.path(this, to);
+      if (p) this.path = p;
+      else if (!this.inside && this.goHome()) return 'walk';   // doors shut: in through a window, then carry on
+      else this.path = [to];
+    }
+    this.follow(dt, spd * 1.5); this.speed = spd * 1.5;
+    return 'walk';
+  }
+
+  updateMouth() {
+    if (!this.caught) { if (this.mouth) { this.group.remove(this.mouth); this.mouth = null; } return; }
+    if (!this.mouth) { this.mouth = preyMesh(this.caught); this.mouth.rotation.set(0, Math.PI / 2, 0.5); this.group.add(this.mouth); }
+    const s = this.size, lips = this.model.n.Mouth;
+    // held crosswise in the mouth, following the head
+    lips.geometry.boundingBox ?? lips.geometry.computeBoundingBox();
+    this.group.updateWorldMatrix(true, true);
+    this.group.worldToLocal(lips.localToWorld(lips.geometry.boundingBox.getCenter(this.mouth.position)));
+    this.mouth.position.z += 0.025 * s; this.mouth.position.y -= 0.035 * s;
+    this.mouth.scale.setScalar(Math.max(0.6, Math.min(1, s)));
   }
 
   // ---- your lap (the player is sitting down)
@@ -388,6 +450,7 @@ export class Cat {
     if (this.dead) { this.act = 'dead'; return; }
     if (this.sick) { this.act = 'sickLie'; this.actT = 5; return; }
     const inside = this.inside;
+    if (this.caught) { this.act = 'deliver'; this.path = []; this.repathT = 0; return; }
     // nature calls
     if (this.needPoop) {
       if (inside && !G.poops.trayFull && this.goTo(W.tray.ax, W.tray.az, 'toTray')) return;
@@ -402,6 +465,20 @@ export class Cat {
         this.act = 'idle'; this.idlePose = 'sit'; this.actT = 2; return;
       }
     }
+    // the front yard by day: kittens and youngsters love it, whenever the front door is open
+    const young = this.age > 0.3 && this.age < 6, yard = !G.isNight && !G.title && W.doorOpen('front');
+    if (yard && !this.hungry && !this.sleeping) {
+      if (!inside) {
+        const q = Math.random();
+        if (q < 0.3 && this.tryStalk()) return;
+        if (q < 0.65 && G.startPlay(this)) return;
+        if (q < 0.9) { const p = W.randomIn('front'); if (p && this.goTo(p.x, p.z, 'walk')) return; }
+        this.act = 'idle'; this.idlePose = pick(['stand', 'sit']); this.actT = rnd(1.5, 3.5); return;
+      }
+      if (Math.random() < (young ? 0.65 : 0.12)) { const p = W.randomIn('front'); if (p && this.goTo(p.x, p.z, 'walk')) return; }
+    }
+    // a rat in the house is not to be ignored
+    if (inside && !this.sleeping && G.critters?.rats.length && Math.random() < 0.75 && this.tryStalk()) return;
     if (this.hungry && G.bowl.food > 0) { if (this.goTo(W.bowl.ax + rnd(-0.1, 0.1), W.bowl.az + rnd(-0.15, 0.15), 'toBowl')) return; }
     if (this.hungry) { this.act = 'idle'; this.idlePose = 'stand'; this.actT = rnd(2, 4); this.mewT -= 2; return; }
     if (this.sleeping) {
@@ -426,7 +503,7 @@ export class Cat {
     if (G.watchingTV() && !G.lapCat && this.age >= 2 && this.affection > 25 && r < 0.5 && this.goLap()) return;
     // a nature documentary draws the grown-up cats (not kittens, youngsters or old-timers)
     if (G.tv?.nature && this.stage === 'Adult' && r < 0.7) { const q = G.tvSpot(this); if (q && this.goTo(q.x, q.z, 'toTV')) { this.tvAt = q; return; } }
-    if (G.canGoOut() && this.age > 1.5 && r < 0.65) { const p = G.randomPoint('out'); if (p && this.goTo(p.x, p.z, 'walk')) return; }
+    if (G.isNight && G.canGoOut() && this.age > 1.5 && r < 0.65) { const p = G.randomPoint('out'); if (p && this.goTo(p.x, p.z, 'walk')) return; }
     if (r < 0.08 + (this.age < 4 ? 0.1 : 0) && G.startPlay(this)) return;
     if (r < 0.45) { const p = G.randomPoint('in'); if (p && this.goTo(p.x, p.z, 'walk')) return; }
     if (r < 0.72 && this.goPerch()) return;
@@ -558,8 +635,8 @@ export class Cat {
         if (this.sleeping) mode = this.patT > 0 ? 'purrLie' : (p.kind === 'sit' ? 'loaf' : 'sleep');
         else mode = this.patT > 0 ? 'purrLie' : (p.kind === 'sit' ? 'sit' : 'loaf');
         if (this.ctl) { if (this.sleeping && this.steering) this.stirAwake(); }
-        else if ((this.hungry && G.bowl.food > 0) || this.needPoop) this.leavePerch();
-        else if (!this.sleeping && this.patT <= 0 && (this.actT <= 0 || (G.tv?.nature && this.stage === 'Adult' && Math.random() < dt * 0.08) || (G.canGoOut() && this.age > 1.5 && Math.random() < dt * 0.15))) this.leavePerch();
+        else if (!this.nosy && ((this.hungry && G.bowl.food > 0) || this.needPoop)) this.leavePerch();   // nosy: after your jigsaw, dinner can wait
+        else if (!this.sleeping && this.patT <= 0 && (this.actT <= 0 || (G.tv?.nature && this.stage === 'Adult' && Math.random() < dt * 0.08) || (G.critters?.rats.length && !this.nosy && Math.random() < dt * 0.12) || (!this.nosy && G.canGoOut() && this.age > 1.5 && Math.random() < dt * 0.15))) this.leavePerch();
         break;
       }
       case 'carried': {
@@ -626,25 +703,21 @@ export class Cat {
         break;
       }
       case 'stalk': {
-        const b = this.stalkBird;
-        if (!b || b.state !== 'perch' || this.hungry && this.inside) { this.act = 'idle'; this.actT = rnd(1, 2); this.idlePose = 'sit'; break; }
-        const bx = b.mesh.position.x, bz = b.mesh.position.z, d = Math.hypot(bx - this.x, bz - this.z);
-        if (d > 1.45) {
+        const b = this.stalkBird, rat = this.stalkRat;
+        this.stalkT = (this.stalkT ?? 0) + dt;
+        const gone = rat ? !G.critters.rats.includes(rat) : !b || b.state !== 'perch';
+        if (gone || this.stalkT > 14 || this.hungry && this.inside && !rat) { this.act = 'idle'; this.actT = rnd(1, 2); this.idlePose = 'sit'; break; }
+        const bx = rat ? rat.x : b.mesh.position.x, bz = rat ? rat.z : b.mesh.position.z, d = Math.hypot(bx - this.x, bz - this.z);
+        if (d > (rat ? 0.9 : 1.45)) {
           this.path = [{ x: bx, z: bz }];
-          const r = this.follow(dt, spd * 0.4);
-          mode = 'stalk'; speedAnim = spd * 0.4;
+          const v = spd * (rat && d > 2 ? 1.5 : rat ? 0.9 : 0.4);
+          const r = this.follow(dt, v);
+          mode = d > 2 && rat ? 'walk' : 'stalk'; speedAnim = v;
           if (r === 'stuck') { this.act = 'idle'; this.actT = 1; }
-        } else {
-          // pounce!
-          const a = Math.atan2(bx - this.x, bz - this.z);
-          const t = { x: bx - Math.sin(a) * 0.45, z: bz - Math.cos(a) * 0.45 };
-          G.birds.scare(bx, bz, 3);
-          G.spawnIcon(this, '❗');
-          if (Math.hypot(G.player.pos.x - this.x, G.player.pos.z - this.z) < 12) G.toast(`${this.name} pounced at the birds! 🐦`);
-          this.startJump(t.x, 0, t.z, 'pounced', 0.55);
-        }
+        } else this.pounce(bx, bz);
         break;
       }
+      case 'deliver': mode = this.deliver(dt, spd); speedAnim = this.speed; break;
       case 'play': mode = this.updatePlay(dt, spd); speedAnim = this.speed; break;
       case 'fight': mode = this.updateFight(dt); speedAnim = this.speed; break;
       case 'love': {
@@ -693,9 +766,11 @@ export class Cat {
       }
     }
 
+    if (this.dead) this.caught = null;
     this.speedAnim = speedAnim;
     this.model.update(dt, { mode, speed: speedAnim, look: this.lookTarget(), pregnant: this.pregnant, purr: this.patT > 0 ? 1 : 0 });
     this.syncTransform();
+    this.updateMouth();
     this.updateIcon();
   }
 
@@ -740,6 +815,7 @@ export class Cat {
       this.yaw += da * k;
     }
     this.model.setAge(this.age);
+    this.updateMouth();
     this.mewT -= dt;
     if (this.mewT <= 0) {
       this.mewT = rnd(10, 30);
@@ -761,7 +837,7 @@ export class Cat {
       case 'winSill': this.act = 'sill'; this.actT = 0.6; break;
       case 'inside': this.act = 'idle'; this.actT = 0.8; this.idlePose = 'sit'; this.win = null; break;
       case 'trayPoop': this.startPoop(true); break;
-      case 'pounced': this.act = 'idle'; this.actT = rnd(1.5, 3); this.idlePose = 'sit'; G.world.collide(this, 0.17, true); break;
+      case 'pounced': this.act = 'idle'; this.actT = this.caught ? 1 : rnd(1.5, 3); this.idlePose = 'sit'; G.world.collide(this, 0.17, true); break;
       case 'flee': this.act = 'flee'; break;
       case 'lap': this.act = 'lap'; this.lapT = rnd(40, 100); if (G.seat) this.yaw = G.seat.face; G.spawnIcon(this, '💕'); break;
       default: this.act = 'idle'; this.actT = 1; this.idlePose = 'sit'; this.y = 0;
