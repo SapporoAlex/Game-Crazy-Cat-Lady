@@ -2,6 +2,7 @@
 // Out front the crazy cat lady stands on the porch holding her orange cat, beside a pile of newspapers as tall as she is;
 // 30 cats potter about inside and a few roam the back garden, where one sneaks up and pounces whenever the
 // birds come back to the birdbath (every 30–60 seconds).
+import { menuMusic } from './audio.js';
 import * as THREE from 'three';
 import { CatModel } from './catModel.js';
 import { makeLady, LADY_BLUE } from './lady.js';
@@ -58,7 +59,8 @@ export function createTitle(api) {
   function start() {
     if (on || !G.world) return;
     on = true; G.title = true; t = 0; angle = 0; birdT = 6; stalker = null;
-    api.setSound(false);
+    api.setSound(false);   // the cats act it out silently; the theme tune plays instead
+    menuMusic(true);
     const W = G.world;
     // a sunny late morning, doors shut, roof and ceiling lifted off so you can see in
     G.t = 10.5 * HOUR; G.hourAbs = undefined; api.updateTime(0);
@@ -93,6 +95,7 @@ export function createTitle(api) {
     G.birds.timer = 6;
     api.held.visible = true;
     api.setSound(api.soundOn());
+    menuMusic(false);
   }
 
   function update(dt) {

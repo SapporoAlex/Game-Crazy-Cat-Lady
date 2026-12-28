@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { makePerson } from './people.js';
 import { Solitaire } from './solitaire.js';
 import { Jigsaw } from './jigsaw.js';
+import { crash, whirr, giggle } from './audio.js';
 
 const rnd = (a, b) => a + Math.random() * (b - a);
 const pick = (a) => a[Math.floor(Math.random() * a.length)];
@@ -207,6 +208,7 @@ export class Activities {
     this.messes = []; this.falling = []; this.sweeping = null; this.broom.visible = false;
     this.endDinner(); this.endKid();
     Object.assign(this.vac, { x: DOCK.x, z: DOCK.z, yaw: -2, on: false, rider: null }); this.vac.perch.occ = null;
+    whirr(false);
     Object.assign(this.yarn, { x: -2.0, z: 1.4, vx: 0, vz: 0 });
     this.parcel.state = 'none'; this.parcel.perch.occ = null;
     this.nextDinner = 3; this.nextKid = 5; this.nextParcel = 2; this.mischiefT = 20; this.puzzleT = 15; this.pawT = 4; this.comingT = 0; this.wasPlaying = false; this.lastDay = null; this.lastHour = null;
@@ -255,6 +257,8 @@ export class Activities {
     let dx = (p?.ax ?? d.x) - d.x, dz = (p?.az ?? d.z) - d.z; const l = Math.hypot(dx, dz) || 1;
     const k = Math.min(l, 0.75);
     this.falling.push({ it, t: 0, fx: d.x, fz: d.z, tx: d.x + (dx / l) * k, tz: d.z + (dz / l) * k });
+    const ear = this.G.cat ?? this.G.player.pos;
+    crash(Math.max(0.12, 0.6 - Math.hypot(ear.x - d.x, ear.z - d.z) / 20));
     this.api.toast(`💥 ${who} knocked over the ${d.name}!`, 'warn');
     return true;
   }
@@ -497,7 +501,7 @@ export class Activities {
         if (G.day >= k.until && G.hour >= 10 && G.hour < 21) { k.state = 'leave'; goTo(k, W, { x: 1.0, z: 5.0 }); k.path.push({ x: 1.0, z: 6.0 }, { ...PORCH }, { ...GATE }); W.setDoor('front', true); this.api.toast('👦 "Bye Gran! Bye cats!" Timmy\'s going home. The house sighs with relief', 'good'); break; }
         if (night) { k.state = 'sleep'; goTo(k, W, { x: -3.9, z: 2.6 }); break; }
         const r = Math.random(), cat = pick(G.cats.filter((c) => !c.dead && c.inside && !c.ctl && c.y < 0.7)), it = pick(this.items.filter((i) => i.state === 'ok' && i.perch));
-        if (r < 0.45 && cat) { k.state = 'chase'; k.target = cat; k.t = 9; k.repath = 0; }
+        if (r < 0.45 && cat) { giggle(); k.state = 'chase'; k.target = cat; k.t = 9; k.repath = 0; }
         else if (r < 0.6 && it && this.messes.length < 3) { k.state = 'smash'; k.target = it; goTo(k, W, { x: it.perch.ax, z: it.perch.az }); }
         else { const q = W.randomIn(pick(['liv', 'liv', 'kit', 'bed']), 0.35); if (q) goTo(k, W, q); k.t = rnd(3, 7); }
       }
@@ -534,6 +538,8 @@ export class Activities {
       }
     }
     v.g.position.set(v.x, 0, v.z); v.g.rotation.y = v.yaw;
+    const ear = this.G.cat ?? this.G.player.pos, near = 1 - Math.hypot(ear.x - v.x, ear.z - v.z) / 10;
+    whirr(v.on && near > 0, 0.16 * near);
     v.lamp.material.emissive.set(v.on ? 0x39ff6a : home ? 0x2060ff : 0x000000);
     Object.assign(v.perch, { x: v.x, z: v.z, ax: v.x - Math.sin(v.yaw) * 0.45, az: v.z - Math.cos(v.yaw) * 0.45 });
     if (!host) return;

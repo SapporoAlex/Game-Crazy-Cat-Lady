@@ -1,6 +1,7 @@
 // The jigsaw on the living-room table: three pictures, 24 or 25 pieces each.
 // Drag the loose pieces into the frame; they click into place when close. A cat on the table may knock some out again.
 import { BASE } from './media.js';
+import { flick, chime } from './audio.js';
 
 const TAB = 20;
 const BW = 900, BH = 440, FX = 24, FY = 60, SNAP = 20;   // the board, and where the frame sits on it
@@ -113,6 +114,7 @@ export class Jigsaw {
     if (this.drag) this.drag = null;
     let n = 0;
     for (; n < k && placed.length; n++) { const i = !n && placed.includes(first) ? placed.indexOf(first) : Math.floor(Math.random() * placed.length), p = placed.splice(i, 1)[0]; this.scatter(p); this.order.push(this.order.splice(this.order.indexOf(p), 1)[0]); }
+    if (this.open) for (let i = 0; i < Math.min(n, 8); i++) setTimeout(() => flick(0.3), i * 40);
     this.paintTable(); this.draw();
     return n;
   }
@@ -232,7 +234,8 @@ export class Jigsaw {
     const p = this.drag.p; this.drag = null;
     if (Math.hypot(p.x - p.hx, p.y - p.hy) < SNAP) {
       p.x = p.hx; p.y = p.hy; p.done = true;
-      if (this.complete) this.onComplete?.();
+      flick(0.45);
+      if (this.complete) { chime(); this.onComplete?.(); }
     }
     this.paintTable(); this.draw();
   }

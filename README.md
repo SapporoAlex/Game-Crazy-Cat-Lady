@@ -10,7 +10,7 @@ npm run dev      # then open the printed URL
 
 ## Things to do around the house
 
-All silent, all built in code.
+All built in code.
 
 - **Ornaments** – cats knock vases, glasses, the teapot and more off the furniture. Press **E** on the mess to sweep it up; a replacement appears next morning. As a cat, press **E** to push one off yourself.
 - **Jigsaw** – three pictures (in `public/puzzles`, 24 or 25 pieces) on the little table; **New picture** moves on to the next. Cats climb up and sweep pieces out, sometimes all of them, finished picture or not; while you're doing it one comes within seconds. A paw reaches in first: click or tap it to shoo the cat.

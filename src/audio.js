@@ -1,131 +1,208 @@
-// Tiny WebAudio synth: meows, purrs, hisses, spray, pop. No asset files needed.
-let ctx = null, master = null, enabled = true;
+// The game's sound: cartoon-bright effects synthesised here (the same recipes as the trailer's), plus the theme tune.
+// Each effect is rendered into a small buffer the first time it's needed, then replayed.
+let ctx = null, master = null, enabled = true, paused = false;
+const LEVEL = 0.35;
+const level = () => { if (master) master.gain.value = enabled && !paused ? LEVEL : 0; };
 export function initAudio() {
   if (ctx) { ctx.resume(); return; }
   ctx = new (window.AudioContext || window.webkitAudioContext)();
-  master = ctx.createGain(); master.gain.value = 0.35; master.connect(ctx.destination);
+  master = ctx.createGain(); level(); master.connect(ctx.destination);
+  playTheme();
 }
-export const setSound = (on) => { enabled = on; if (master) master.gain.value = on ? 0.35 : 0; };
-const noiseBuf = () => {
-  const b = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = b.getChannelData(0);
-  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-  return b;
-};
-let nb = null;
-export function meow(pitch = 1, vol = 0.5, long = 1) {
-  if (!ctx || !enabled) return;
-  const t = ctx.currentTime, dur = 0.5 * long;
-  const o = ctx.createOscillator(), o2 = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-  o.type = 'sawtooth'; o2.type = 'triangle';
-  const f0 = 520 * pitch;
-  for (const x of [o, o2]) {
-    x.frequency.setValueAtTime(f0 * 0.8, t);
-    x.frequency.linearRampToValueAtTime(f0 * 1.35, t + dur * 0.35);
-    x.frequency.linearRampToValueAtTime(f0 * 0.7, t + dur);
+export const setSound = (on) => { enabled = on; level(); };
+
+// ---------------------------------------------------------------- theme tune: title screen and pause menu
+// public/music/theme.mp3 is the trailer's tune: a 16-bar loop with a second of itself padded on each side.
+const THEME = (import.meta.env ? import.meta.env.BASE_URL : './public/') + 'music/theme.mp3';
+const LOOP = 16 * 4 * 60 / 144, PAD = 1;
+let themeWanted = false, themeOn = true, themeBuf = null, themeLoading = false, themeSrc = null, themeGain = null;
+/** the menus ask for the tune; while it plays the game's own effects are hushed */
+export function menuMusic(on) { themeWanted = on; playTheme(); }
+/** the player's Sound button */
+export function musicAllowed(on) { themeOn = on; playTheme(); }
+/** hush the game (pause menu) without forgetting the player's setting */
+export function hush(on) { paused = on; level(); }
+function playTheme() {
+  if (!ctx) return;
+  const want = themeWanted && themeOn && !document.hidden;
+  if (want && !themeSrc) {
+    if (!themeBuf) {
+      if (!themeLoading) {
+        themeLoading = true;
+        fetch(THEME).then((r) => r.arrayBuffer()).then((a) => ctx.decodeAudioData(a)).then((b) => { themeBuf = b; playTheme(); }).catch(() => { themeLoading = false; });
+      }
+      return;
+    }
+    themeGain = ctx.createGain(); themeGain.gain.value = 0; themeGain.gain.setTargetAtTime(0.4, ctx.currentTime, 0.25); themeGain.connect(ctx.destination);
+    themeSrc = ctx.createBufferSource(); themeSrc.buffer = themeBuf; themeSrc.loop = true; themeSrc.loopStart = PAD; themeSrc.loopEnd = PAD + LOOP;
+    themeSrc.connect(themeGain); themeSrc.start(0, PAD);
+  } else if (!want && themeSrc) {
+    themeGain.gain.setTargetAtTime(0, ctx.currentTime, 0.12); themeSrc.stop(ctx.currentTime + 0.6);
+    themeSrc = themeGain = null;
   }
-  f.type = 'bandpass'; f.Q.value = 3;
-  f.frequency.setValueAtTime(900, t); f.frequency.linearRampToValueAtTime(1900, t + dur * 0.4); f.frequency.linearRampToValueAtTime(900, t + dur);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol * 0.5, t + 0.06); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(f); o2.connect(f); f.connect(g); g.connect(master);
-  o.start(t); o2.start(t); o.stop(t + dur); o2.stop(t + dur);
+}
+// browsers only let a page make noise after a click or key press, so the title tune starts with the first one
+if (typeof document !== 'undefined') {
+  for (const e of ['pointerdown', 'keydown', 'touchend']) addEventListener(e, () => { if (!ctx || ctx.state === 'suspended') initAudio(); }, { capture: true });
+  document.addEventListener('visibilitychange', playTheme);
+}
+
+// ---------------------------------------------------------------- building blocks
+const TAU = Math.PI * 2;
+const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+/** straight-line curve through [[time, value], ...] */
+const curve = (pts, t) => { let i = 1; while (i < pts.length - 1 && t > pts[i][0]) i++; const [a, va] = pts[i - 1], [b, vb] = pts[i]; return va + (vb - va) * Math.min(1, Math.max(0, (t - a) / (b - a))); };
+const env = (t, d, atk, decay) => Math.min(1, t / atk) * Math.exp(-decay * t) * Math.max(0, Math.min(1, (d - t) / 0.01));
+const samples = (d) => new Float32Array(Math.ceil(d * ctx.sampleRate));
+/** band-limited noise (two passes of a high-pass then a low-pass) */
+function noise(d, lo, hi) {
+  const sr = ctx.sampleRate, a = samples(d);
+  for (let i = 0; i < a.length; i++) a[i] = Math.random() * 2 - 1;
+  for (const [type, f] of [['hp', lo], ['hp', lo], ['lp', Math.min(hi, sr * 0.45)], ['lp', Math.min(hi, sr * 0.45)]]) {
+    const w = TAU * f / sr, al = Math.sin(w) / 1.414, c = Math.cos(w), a0 = 1 + al;
+    const b0 = (type === 'lp' ? (1 - c) / 2 : (1 + c) / 2) / a0, b1 = (type === 'lp' ? 1 - c : -(1 + c)) / a0, a1 = -2 * c / a0, a2 = (1 - al) / a0;
+    let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+    for (let i = 0; i < a.length; i++) { const x = a[i], y = b0 * x + b1 * x1 + b0 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; a[i] = y; }
+  }
+  return a;
+}
+/** a tone that follows a pitch curve, filled in sample by sample */
+function voice(d, pitch, shape) {
+  const a = samples(d), sr = ctx.sampleRate;
+  let ph = 0;
+  for (let i = 0; i < a.length; i++) { const t = i / sr; ph += TAU * pitch(t) / sr; a[i] = shape(ph, t); }
+  return a;
+}
+function mixIn(into, a, at = 0, gain = 1) { const o = Math.floor(at * ctx.sampleRate); for (let i = 0; i < a.length && o + i < into.length; i++) into[o + i] += a[i] * gain; return into; }
+const cache = new Map();
+function buffer(key, make) {
+  let b = cache.get(key);
+  if (!b) {
+    const a = make(); let peak = 1e-6;
+    for (const v of a) peak = Math.max(peak, Math.abs(v));
+    b = ctx.createBuffer(1, a.length, ctx.sampleRate);
+    const d = b.getChannelData(0); for (let i = 0; i < a.length; i++) d[i] = a[i] / peak;
+    cache.set(key, b);
+  }
+  return b;
+}
+function play(key, make, vol, { rate = 1, at = 0 } = {}) {
+  if (!ctx || !enabled || paused) return;
+  const s = ctx.createBufferSource(), g = ctx.createGain();
+  s.buffer = buffer(key, make); s.playbackRate.value = rate; g.gain.value = vol;
+  s.connect(g); g.connect(master); s.start(ctx.currentTime + at);
+}
+const vary = (k = 0.04) => 1 + (Math.random() * 2 - 1) * k;
+
+// ---------------------------------------------------------------- the effects
+export function meow(pitch = 1, vol = 0.5, long = 1) {
+  if (!ctx) return;
+  const p = Math.round(pitch * 10) / 10, d = 0.45 * long, f0 = 520 * p;
+  play(`meow ${p} ${long}`, () => voice(d, (t) => curve([[0, f0 * 0.8], [d * 0.35, f0 * 1.35], [d, f0 * 0.7]], t), (ph, t) => {
+    const formant = curve([[0, 900], [d * 0.4, 1900], [d, 900]], t); let s = 0;
+    for (let k = 1; k <= 8; k++) s += Math.sin(k * ph) / k * Math.exp(-(((k * f0 - formant) / 700) ** 2));
+    return s * Math.sin(Math.PI * Math.min(1, t / d)) ** 0.6;
+  }), vol * 0.75, { rate: vary() });
+}
+/** an angry cat: the fight noise */
+export function yowl(pitch = 1, vol = 0.3) {
+  if (!ctx) return;
+  const p = Math.round(pitch * 10) / 10, d = 0.65;
+  play(`yowl ${p}`, () => voice(d, (t) => curve([[0, 500 * p], [0.15, 900 * p], [0.4, 620 * p], [d, 760 * p]], t) + 3 * 28 * Math.cos(TAU * 28 * t), (ph, t) => {
+    let s = 0; for (let k = 1; k <= 6; k++) s += Math.sin(k * ph) / k;
+    return s * Math.sin(Math.PI * Math.min(1, t / d)) ** 0.5;
+  }), vol * 0.55, { rate: vary() });
 }
 export function hiss(vol = 0.4, dur = 0.5) {
-  if (!ctx || !enabled) return;
-  nb ??= noiseBuf();
-  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime;
-  s.buffer = nb; f.type = 'highpass'; f.frequency.value = 3500;
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  s.connect(f); f.connect(g); g.connect(master); s.start(t); s.stop(t + dur);
+  if (!ctx) return;
+  play(`hiss ${dur}`, () => noise(dur, 3500, 12000).map((v, i) => v * env(i / ctx.sampleRate, dur, 0.02, 3 / dur)), vol * 0.7, { rate: vary() });
 }
-let purrNode = null;
-export function purr(on, vol = 0.25) {
-  if (!ctx || !enabled) return;
-  if (on && !purrNode) {
-    nb ??= noiseBuf();
-    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
-    s.buffer = nb; s.loop = true; f.type = 'lowpass'; f.frequency.value = 220;
-    g.gain.value = 0; lfo.frequency.value = 24; lg.gain.value = vol * 0.5;
-    lfo.connect(lg); lg.connect(g.gain); s.connect(f); f.connect(g); g.connect(master);
-    g.gain.setTargetAtTime(vol * 0.5, ctx.currentTime, 0.2);
-    s.start(); lfo.start();
-    purrNode = { s, lfo, g };
-  } else if (!on && purrNode) {
-    const n = purrNode; purrNode = null;
-    n.g.gain.setTargetAtTime(0, ctx.currentTime, 0.1);
-    setTimeout(() => { n.s.stop(); n.lfo.stop(); }, 400);
-  }
+/** a loop that can be switched on and off (purr, spray, vacuum) */
+function loop(make, key) {
+  let node = null;
+  return (on, vol) => {
+    if (!ctx) return;
+    if (on && !node) {
+      if (!enabled || paused) return;
+      const s = ctx.createBufferSource(), g = ctx.createGain();
+      s.buffer = buffer(key, make); s.loop = true; g.gain.value = 0; g.gain.setTargetAtTime(vol, ctx.currentTime, 0.08);
+      s.connect(g); g.connect(master); s.start();
+      node = { s, g };
+    } else if (on) node.g.gain.setTargetAtTime(vol, ctx.currentTime, 0.1);
+    else if (node) { node.g.gain.setTargetAtTime(0, ctx.currentTime, 0.05); node.s.stop(ctx.currentTime + 0.3); node = null; }
+  };
 }
-let sprayNode = null;
-export function spray(on) {
-  if (!ctx || !enabled) return;
-  if (on && !sprayNode) {
-    nb ??= noiseBuf();
-    const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-    s.buffer = nb; s.loop = true; f.type = 'bandpass'; f.frequency.value = 5000; f.Q.value = 0.7; g.gain.value = 0.18;
-    s.connect(f); f.connect(g); g.connect(master); s.start();
-    sprayNode = s;
-  } else if (!on && sprayNode) { sprayNode.stop(); sprayNode = null; }
-}
+/** cross-fade a buffer's tail into its head so it loops without a click */
+const seamless = (a) => { const n = Math.floor(0.1 * ctx.sampleRate), out = a.slice(0, a.length - n); for (let i = 0; i < n; i++) out[i] = out[i] * (i / n) + a[a.length - n + i] * (1 - i / n); return out; };
+const purrLoop = loop(() => seamless(noise(2.1, 30, 240)).map((v, i) => v * (0.55 + 0.45 * Math.sin(TAU * 24 * i / ctx.sampleRate))), 'purr');
+const sprayLoop = loop(() => seamless(noise(1.1, 2500, 9000)), 'spray');
+const vacLoop = loop(() => { const h = noise(1.1, 500, 2500); return seamless(h).map((v, i) => { const t = i / ctx.sampleRate; return 0.4 * Math.sin(TAU * 190 * t) + 0.2 * Math.sin(TAU * 383 * t) + v; }); }, 'vac');
+export const purr = (on, vol = 0.25) => purrLoop(on, vol * 1.6);
+export const spray = (on) => sprayLoop(on, 0.4);
+export const whirr = (on, vol = 0.12) => vacLoop(on, vol);
+
+const glock = (m, d = 0.5, decay = 9) => { const f = hz(m); return voice(d, () => f, (ph, t) => (Math.sin(ph) + 0.35 * Math.sin(ph * 2.76) * Math.exp(-12 * t) + 0.2 * Math.sin(2 * ph)) * env(t, d, 0.002, decay)); };
 export function pop(freq = 700, vol = 0.25) {
-  if (!ctx || !enabled) return;
-  const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
-  o.type = 'sine'; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 1.8, t + 0.1);
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
-  o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.2);
+  if (!ctx) return;
+  play(`pop ${freq}`, () => voice(0.3, (t) => curve([[0, freq], [0.09, freq * 1.7], [0.3, freq * 1.5]], t), (ph, t) => (Math.sin(ph) + 0.2 * Math.sin(2 * ph)) * env(t, 0.3, 0.004, 14)), vol * 0.9);
 }
-export function chime() { pop(660, 0.2); setTimeout(() => pop(880, 0.2), 110); setTimeout(() => pop(1175, 0.2), 220); }
+export function chime() {
+  if (!ctx) return;
+  [72, 76, 79, 84].forEach((m, i) => play(`glock ${m}`, () => glock(m), 0.3, { at: i * 0.09 }));
+}
 /** a rat: two or three thin, high squeals */
 export function squeak(vol = 0.2) {
-  if (!ctx || !enabled) return;
-  const t = ctx.currentTime, n = 2 + Math.floor(Math.random() * 2);
-  for (let i = 0; i < n; i++) {
-    const o = ctx.createOscillator(), g = ctx.createGain(), s = t + i * 0.09, f = 2600 + Math.random() * 900;
-    o.type = 'triangle'; o.frequency.setValueAtTime(f, s); o.frequency.exponentialRampToValueAtTime(f * 1.45, s + 0.03); o.frequency.exponentialRampToValueAtTime(f * 1.1, s + 0.07);
-    g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(vol * 0.6, s + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.075);
-    o.connect(g); g.connect(master); o.start(s); o.stop(s + 0.08);
-  }
+  if (!ctx) return;
+  const n = 2 + Math.floor(Math.random() * 2);
+  for (let i = 0; i < n; i++) play('squeak', () => voice(0.075, (t) => curve([[0, 2900], [0.03, 4200], [0.075, 3200]], t), (ph, t) => Math.sin(ph) * env(t, 0.075, 0.008, 20)), vol * 0.7, { rate: vary(0.12), at: i * 0.09 });
 }
+const shriek = (p, d) => voice(d, (t) => curve([[0, 500 * p], [0.15, 950 * p], [d, 720 * p]], t) + 35 * p * Math.cos(TAU * 11 * t), (ph, t) => {
+  let s = 0; for (let k = 1; k <= 7; k++) s += Math.sin(k * ph) / k * Math.exp(-(((k * 800 * p - 1300) / 900) ** 2));
+  return s * Math.sin(Math.PI * Math.min(1, t / d)) ** 0.4;
+});
 /** somebody who has just had a faceful of water */
 export function scream(pitch = 1, vol = 0.25) {
-  if (!ctx || !enabled) return;
-  const t = ctx.currentTime, dur = 0.8, o = ctx.createOscillator(), f = ctx.createBiquadFilter(), g = ctx.createGain(), lfo = ctx.createOscillator(), lg = ctx.createGain();
-  o.type = 'sawtooth'; o.frequency.setValueAtTime(500 * pitch, t); o.frequency.exponentialRampToValueAtTime(950 * pitch, t + 0.15); o.frequency.linearRampToValueAtTime(720 * pitch, t + dur);
-  lfo.frequency.value = 11; lg.gain.value = 35 * pitch; lfo.connect(lg); lg.connect(o.frequency);
-  f.type = 'bandpass'; f.frequency.value = 1300; f.Q.value = 1.6;
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.07); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  o.connect(f); f.connect(g); g.connect(master); o.start(t); lfo.start(t); o.stop(t + dur); lfo.stop(t + dur);
+  if (!ctx) return;
+  const p = Math.round(pitch * 10) / 10;
+  play(`scream ${p}`, () => shriek(p, 0.85), vol * 0.9);
+}
+export function giggle(vol = 0.2) {
+  if (!ctx) return;
+  [1.6, 1.8, 1.6, 1.9].forEach((p, i) => play(`giggle ${p}`, () => shriek(p, 0.12), vol, { at: i * 0.13 }));
 }
 export function honk() {
-  if (!ctx || !enabled) return;
-  const t = ctx.currentTime, g = ctx.createGain();
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.02); g.gain.setValueAtTime(0.12, t + 0.32); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.4);
-  for (const f of [415, 523]) { const o = ctx.createOscillator(); o.type = 'square'; o.frequency.value = f; o.connect(g); o.start(t); o.stop(t + 0.42); }
-  g.connect(master);
+  play('honk', () => voice(0.45, () => 415, (ph, t) => { let s = 0; for (let k = 1; k <= 5; k++) s += (Math.sin(k * ph) + Math.sin(k * ph * 1.26)) / k; return s * Math.min(1, t / 0.02, (0.45 - t) / 0.08) * (t > 0.17 && t < 0.21 ? 0.1 : 1); }), 0.16);
 }
 export function chirp(p = 1) {
-  if (!ctx || !enabled) return;
-  const t = ctx.currentTime;
-  for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) {
-    const o = ctx.createOscillator(), g = ctx.createGain(), s = t + i * 0.11;
-    o.type = 'sine'; o.frequency.setValueAtTime(3200 * p, s); o.frequency.exponentialRampToValueAtTime(4800 * p, s + 0.05); o.frequency.exponentialRampToValueAtTime(2900 * p, s + 0.08);
-    g.gain.setValueAtTime(0.0001, s); g.gain.exponentialRampToValueAtTime(0.05, s + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, s + 0.09);
-    o.connect(g); g.connect(master); o.start(s); o.stop(s + 0.1);
-  }
+  if (!ctx) return;
+  const n = 2 + Math.floor(Math.random() * 3);
+  for (let i = 0; i < n; i++) play('chirp', () => voice(0.11, (t) => curve([[0, 3000], [0.05, 4600], [0.11, 3400]], t), (ph, t) => Math.sin(ph) * env(t, 0.11, 0.005, 18)), 0.11, { rate: p * vary(0.06), at: i * 0.13 });
+}
+export function flap(vol = 0.25) {
+  if (!ctx) return;
+  play('flap', () => noise(0.5, 300, 2500).map((v, i) => { const t = i / ctx.sampleRate; return v * Math.max(0, Math.sin(TAU * 17 * t)) ** 2 * env(t, 0.5, 0.01, 4); }), vol);
+}
+export function flick(vol = 0.2) {
+  if (!ctx) return;
+  play('flick', () => noise(0.045, 2000, 9000).map((v, i) => v * env(i / ctx.sampleRate, 0.045, 0.001, 90)), vol, { rate: vary(0.15) });
 }
 export function rustle(vol = 0.15, dur = 0.35) {
-  if (!ctx || !enabled) return;
-  nb ??= noiseBuf();
-  const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain(), t = ctx.currentTime;
-  s.buffer = nb; f.type = 'bandpass'; f.frequency.value = 2200; f.Q.value = 0.8;
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-  s.connect(f); f.connect(g); g.connect(master); s.start(t, Math.random()); s.stop(t + dur);
+  if (!ctx) return;
+  play(`rustle ${dur}`, () => noise(dur, 1200, 7000).map((v, i) => { const t = i / ctx.sampleRate; return v * env(t, dur, 0.02, 2.5 / dur) * (0.6 + 0.4 * Math.sin(TAU * 23 * t) * Math.sin(TAU * 7 * t)); }), vol * 0.8, { rate: vary(0.1) });
 }
 export function thud(freq = 110, vol = 0.3) {
-  if (!ctx || !enabled) return;
-  const t = ctx.currentTime, o = ctx.createOscillator(), g = ctx.createGain();
-  o.type = 'sine'; o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 0.5, t + 0.15);
-  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.2);
-  o.connect(g); g.connect(master); o.start(t); o.stop(t + 0.22);
+  if (!ctx) return;
+  play(`thud ${freq}`, () => mixIn(voice(0.25, (t) => curve([[0, freq * 2], [0.08, freq], [0.25, freq * 0.8]], t), (ph, t) => Math.sin(ph) * env(t, 0.25, 0.002, 16)), noise(0.25, 100, 900).map((v, i) => v * env(i / ctx.sampleRate, 0.25, 0.001, 30)), 0, 0.9), vol, { rate: vary() });
+}
+/** something precious hits the floor */
+export function crash(vol = 0.5) {
+  if (!ctx) return;
+  play('crash', () => {
+    const a = samples(0.8);
+    mixIn(a, noise(0.3, 1500, 12000).map((v, i) => v * env(i / ctx.sampleRate, 0.3, 0.001, 16)));
+    for (let k = 0; k < 22; k++) { const f = 1800 + Math.random() * 5200; mixIn(a, voice(0.25, () => f, (ph, t) => Math.sin(ph) * env(t, 0.25, 0.001, 22)), Math.random() * 0.28, 0.2); }
+    return a;
+  }, vol, { rate: vary(0.08) });
 }
 
 // ---------------------------------------------------------------- TV sound: music bed + muffled presenter
@@ -265,16 +342,9 @@ export function tvSound({ music, voice } = {}) {
 
 // ---------------------------------------------------------------- full-moon night: spooky effects and a dance tune
 export function howl(vol = 0.16) {
-  if (!ctx || !enabled) return;
-  const t = ctx.currentTime, g = ctx.createGain(), f = ctx.createBiquadFilter();
-  f.type = 'lowpass'; f.frequency.value = 1100; f.connect(g); g.connect(master);
-  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.5); g.gain.setValueAtTime(vol, t + 2.2); g.gain.exponentialRampToValueAtTime(0.0001, t + 3.4);
-  for (const [type, k] of [['triangle', 1], ['sine', 2.01]]) {
-    const o = ctx.createOscillator(); o.type = type;
-    o.frequency.setValueAtTime(230 * k, t); o.frequency.exponentialRampToValueAtTime(470 * k, t + 0.7);
-    o.frequency.setValueAtTime(470 * k, t + 1.6); o.frequency.exponentialRampToValueAtTime(260 * k, t + 3.3);
-    o.connect(f); o.start(t); o.stop(t + 3.5);
-  }
+  if (!ctx) return;
+  const d = 3;
+  play('howl', () => voice(d, (t) => curve([[0, 260], [0.8, 520], [2, 500], [d, 300]], t) + 12 * Math.cos(TAU * 6 * t), (ph, t) => (Math.sin(ph) + 0.3 * Math.sin(2 * ph)) * Math.sin(Math.PI * Math.min(1, t / d))), vol * 1.6);
 }
 export function thunder(vol = 0.5) {
   if (!ctx || !enabled) return;

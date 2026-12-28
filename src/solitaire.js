@@ -1,5 +1,6 @@
 // Klondike solitaire on the bedroom PC, in a mid-90s desktop style. The jacks, queens and kings are cats.
-// The game is saved in this browser, so it carries on where you left it. No sounds.
+// The game is saved in this browser, so it carries on where you left it.
+import { flick } from './audio.js';
 
 const KEY = 'catowner3d.solitaire';
 const W = 71, H = 96, COLS = 7, GAP = 12, LEFT = 14, TOP = 10, FACEDOWN = 4, FACEUP = 17;
@@ -194,14 +195,14 @@ export class Solitaire {
     const cards = this.take(it, n).map((c) => ({ s: c.s, r: c.r, up: true }));
     if (dest.f !== undefined) { this.s.found[dest.f].push(...cards); this.s.score += 10; }
     else { this.s.tableau[dest.t].push(...cards); if (it.pile === 'waste') this.s.score += 5; if (it.pile === 'found') this.s.score -= 15; }
-    this.save(); this.render(); this.checkWin();
+    flick(0.4); this.save(); this.render(); this.checkWin();
   }
   flipStock() {
     this.snapshot();
     const s = this.s;
     if (s.stock.length) for (let k = 0; k < s.draw && s.stock.length; k++) s.waste.push({ ...s.stock.pop(), up: true });
     else if (s.waste.length) { s.stock = s.waste.reverse().map((c) => ({ ...c, up: false })); s.waste = []; s.score = Math.max(0, s.score - 20); }
-    this.save(); this.render();
+    flick(0.35); this.save(); this.render();
   }
 
   // ---- input (screen pixels are divided by the window's scale)
@@ -268,6 +269,7 @@ export class Solitaire {
     const step = () => {
       if (!cur) {
         const n = queue.shift(); if (!n) return;
+        flick(0.25);
         img = new Image(); img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(faceSVG(n.card).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" '));
         cur = { ...n, vx: (Math.random() < 0.5 ? -1 : 1) * (1.5 + Math.random() * 3), vy: -Math.random() * 6 };
       }

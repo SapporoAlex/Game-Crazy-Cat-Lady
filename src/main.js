@@ -14,7 +14,7 @@ import { Plants } from './plants.js';
 import { LadyAI, CatCam, catTarget, nearCat, jumpTarget, LADY_NAMES, LADY_LOOKS } from './catplay.js';
 import { Spook, moonPhase, moonIcon, isFullMoon } from './spook.js';
 let touchUI = null;   // set up in the input section
-import { initAudio, setSound, meow, hiss, purr, spray, pop, chime, rustle, thud } from './audio.js';
+import { initAudio, setSound, meow, hiss, purr, spray, pop, chime, rustle, thud, menuMusic, musicAllowed, hush } from './audio.js';
 import { makeHand, makeScoop } from './hand.js';
 import { Poops, Papers, Graves, headlineFor, gameDate, fmtDate, ageText } from './props.js';
 import { Birds } from './birds.js';
@@ -442,9 +442,9 @@ function goFullscreen() {
 
 function pauseGame() {
   $('btn-quit').textContent = isGuest() ? '🚪 Leave game' : '💾 Save & quit';
-  G.paused = true; mouseDown = false; $('pause').classList.remove('hidden'); purr(false); spray(false); G.tv?.mute(); saveGame(); }
+  G.paused = true; mouseDown = false; $('pause').classList.remove('hidden'); purr(false); spray(false); G.tv?.mute(); hush(true); menuMusic(true); saveGame(); }
 function resumeGame() {
-  G.paused = false; $('pause').classList.add('hidden'); $('pause-title').textContent = 'Paused'; $('btn-resume').textContent = 'Resume';
+  G.paused = false; hush(false); menuMusic(false); $('pause').classList.add('hidden'); $('pause-title').textContent = 'Paused'; $('btn-resume').textContent = 'Resume';
   initAudio(); reqLock();
 }
 
@@ -1860,7 +1860,7 @@ function resetWorld() {
   floaters.forEach((f) => scene.remove(f.s)); floaters.length = 0;
 }
 function startGame(save = null, { guest = false, lock = !guest } = {}) {
-  initAudio();
+  initAudio(); hush(false); menuMusic(false);
   $('menu').classList.add('hidden'); $('gameover').classList.add('hidden');
   ['hud', 'alerts', 'crosshair', 'toolbar'].forEach((i) => $(i).classList.remove('hidden'));
   goFullscreen(); touchUI.show(true);
@@ -1945,7 +1945,8 @@ $('btn-resume').onclick = resumeGame;
 $('btn-quit').onclick = saveAndQuit;
 $('btn-stats').onclick = showStats;
 $('btn-again').onclick = () => { $('gameover').classList.add('hidden'); $('pause').classList.remove('hidden'); };
-let snd = true; $('btn-sound').onclick = () => { snd = !snd; setSound(snd); $('btn-sound').textContent = 'Sound: ' + (snd ? 'on' : 'off'); };
+let snd = true; $('btn-sound').onclick = () => { snd = !snd; if (!G.title) setSound(snd); musicAllowed(snd); for (const b of [$('btn-sound'), $('btn-menu-sound')]) b.textContent = 'Sound: ' + (snd ? 'on' : 'off'); };
+$('btn-menu-sound').onclick = $('btn-sound').onclick;
 
 boot().catch((e) => { console.error(e); document.body.insertAdjacentHTML('beforeend', `<pre style="position:fixed;top:0;background:#fff;color:#c00;z-index:99">${e.stack}</pre>`); });
 

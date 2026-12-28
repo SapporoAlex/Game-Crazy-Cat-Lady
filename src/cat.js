@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CatModel } from './catModel.js';
 import { preyMesh } from './critters.js';
 import { COATS } from './fur.js';
-import { meow, hiss, thud } from './audio.js';
+import { meow, hiss, thud, yowl, flap } from './audio.js';
 
 export const HOUR = 12;         // real seconds per game hour
 export const DAY = HOUR * 24;   // 288 s per game day
@@ -367,7 +367,7 @@ export class Cat {
     const a = Math.atan2(bx - this.x, bz - this.z);
     let t = { x: bx - Math.sin(a) * (got ? 0.1 : 0.45), z: bz - Math.cos(a) * (got ? 0.1 : 0.45) };
     if (rat) { if (got) G.critters.kill(rat); else G.critters.spook(rat, this.x, this.z); }
-    else { if (got) G.birds.take(bird); G.birds.scare(bx, bz, 3); }
+    else { if (got) { G.birds.take(bird); flap(); } G.birds.scare(bx, bz, 3); }
     G.spawnIcon(this, got ? '😼' : '❗');
     if (got) { this.caught = rat ? 'rat' : 'bird'; this.deliverT = 0; G.toast(`${this.name} caught a ${this.caught}! ${rat ? '🐀' : '🐦'}`, 'warn'); }
     else if (bird && Math.hypot(G.player.pos.x - this.x, G.player.pos.z - this.z) < 12) G.toast(`${this.name} pounced at the birds! 🐦`);
@@ -951,7 +951,7 @@ export class Cat {
       if (this.hissT <= 0 && lead) {
         this.hissT = rnd(0.8, 1.8);
         const E = G.cat ?? G.player.pos, dd = Math.hypot(E.x - this.x, E.z - this.z);
-        if (Math.random() < 0.5) hiss(clamp(0.5 - dd / 16, 0.02, 0.5), 0.5); else meow(this.pitch() * 1.3, clamp(0.7 - dd / 14, 0.02, 0.6), 0.6);
+        if (Math.random() < 0.5) hiss(clamp(0.5 - dd / 16, 0.02, 0.5), 0.5); else yowl(this.pitch(), clamp(0.7 - dd / 14, 0.02, 0.6));
         G.dust(mx, mz);
       }
     }
