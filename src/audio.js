@@ -93,6 +93,13 @@ function play(key, make, vol, { rate = 1, at = 0 } = {}) {
   s.connect(g); g.connect(master); s.start(ctx.currentTime + at);
 }
 const vary = (k = 0.04) => 1 + (Math.random() * 2 - 1) * k;
+// a second of raw noise, shared by the TV, thunder and the dance tune
+const noiseBuf = () => {
+  const b = ctx.createBuffer(1, ctx.sampleRate, ctx.sampleRate), d = b.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  return b;
+};
+let nb = null;
 
 // ---------------------------------------------------------------- the effects
 export function meow(pitch = 1, vol = 0.5, long = 1) {

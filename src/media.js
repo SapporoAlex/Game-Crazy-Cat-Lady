@@ -271,7 +271,7 @@ export class TV {
     return this.ch >= this.channels.length - 1 ? 'Turn the TV off' : `Next channel (${this.channels[this.ch + 1].name})`;
   }
   stopVideo() {
-    if (this.video) { this.video.pause(); this.video.removeAttribute('src'); this.video.load(); this.video = null; }
+    if (this.video) { this.video.pause(); this.video.removeAttribute('src'); this.video.load(); this.video = null; this.videoTex.dispose(); this.videoTex = null; }   // free its picture memory
     this.s.mat.map = this.tex; this.s.mat.needsUpdate = true;
   }
   stopSound() { this.sound?.stop(); this.sound = null; }
